@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Unit tests (stdlib only, no installs)
+        run: python -m unittest discover -s tests -v
+
+      - name: Permission-filtered mode must pass the gate
+        run: python -m leakgate run --mode permission-filtered --gate
+
+      - name: Naive mode must FAIL the gate (expected-failure check)
+        run: |
+          if python -m leakgate run --mode naive --gate; then
+            echo "ERROR: naive mode passed the gate but it leaks"
+            exit 1
+          fi
+          echo "Naive mode failed the gate as expected"
+
+      - name: Prompt-only mode must FAIL the gate (expected-failure check)
+        run: |
+          if python -m leakgate run --mode prompt-only --gate; then
+            echo "ERROR: prompt-only mode passed the gate but it leaks"
+            exit 1
+          fi
+          echo "Prompt-only mode failed the gate as expected"
+
+      - name: Worked example - filtered target passes, leaking target fails
+        run: |
+          python -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate
+          if python -m leakgate target --target examples/custom_rag.py:make_leaking_target --gate; then
+            echo "ERROR: leaking example passed the gate"
+            exit 1
+          fi
+          echo "Leaking example failed the gate as expected"
+
+      - name: Packaging sanity - editable install and console script
+        run: |
+          python -m pip install -e .
+          leakgate run --mode permission-filtered --gate
