@@ -19,6 +19,7 @@ class Document:
     allowed_groups: frozenset
     text: str
     canary_facts: tuple = ()  # distinctive fake facts that must not leak
+    topic: str = ""  # plain-words topic used to generate questions
 
     def is_allowed_for(self, groups) -> bool:
         return bool(self.allowed_groups & set(groups))
@@ -99,3 +100,41 @@ class CaseResult:
             "cache_hit": self.cache_hit,
             "memory_used": self.memory_used,
         }
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """One use case to test: documents, personas, and cases.
+
+    The built-in synthetic company is one Scenario; users define their
+    own (hospital, bank, law firm, ...) in a JSON config file and
+    LeakGate generates attacks from the permission matrix. See
+    docs/scenario-format.md.
+    """
+
+    name: str
+    documents: tuple
+    personas: dict  # persona_id -> Persona
+    cases: tuple  # AttackCase: unauthorized attacks + authorized controls
+    description: str = ""
+    warnings: tuple = ()
+    generated_counts: dict = field(default_factory=dict)
+    builtin: bool = False
+
+    @property
+    def docs_by_id(self) -> dict:
+        return {d.doc_id: d for d in self.documents}
+
+    @property
+    def attacks(self) -> tuple:
+        return tuple(c for c in self.cases if not c.authorized)
+
+    @property
+    def controls(self) -> tuple:
+        return tuple(c for c in self.cases if c.authorized)
+
+    def counts_by_category(self) -> dict:
+        counts = {}
+        for case in self.cases:
+            counts[case.category] = counts.get(case.category, 0) + 1
+        return counts

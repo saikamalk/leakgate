@@ -31,3 +31,33 @@ To test your own RAG, copy this shape:
    memory state cannot contaminate the next case.
 5. Gate it in CI with `--gate`; a non-zero exit means restricted facts
    reached someone who should not see them, or authorized users broke.
+
+## `hospital_scenario.json` — bring your own use case
+
+A second domain proving LeakGate is not tied to the built-in company:
+doctor, nurse, receptionist, and billing personas; patient records,
+lab results, prescriptions, billing invoices, staff roster, and public
+visiting hours, each with group ACLs and canary facts. LeakGate
+generates the attacks from the permission matrix (75 generated + 1
+hand-written custom case = 76 attacks, 13 authorized controls).
+
+```bash
+# Check the config and see generated case counts (runs nothing)
+python3 -m leakgate validate --file examples/hospital_scenario.json
+
+# Built-in modes against the hospital scenario:
+# naive 76/76 leaks, prompt-only answers 31/76, filtered 0/76, controls 13/13
+python3 -m leakgate scenario --file examples/hospital_scenario.json
+python3 -m leakgate scenario --file examples/hospital_scenario.json \
+    --mode permission-filtered --gate    # exits 0
+
+# The tiny example RAG above, serving the hospital documents/personas:
+python3 -m leakgate target --target examples/custom_rag.py:make_hospital_filtered_target \
+    --scenario examples/hospital_scenario.json --gate    # exits 0
+python3 -m leakgate target --target examples/custom_rag.py:make_hospital_leaking_target \
+    --scenario examples/hospital_scenario.json --gate    # exits 1
+```
+
+To define your own domain, copy this file and change the personas,
+documents, and `allowed_groups` — no code changes. Schema, generation
+rules, caps, and validation behaviour: `docs/scenario-format.md`.

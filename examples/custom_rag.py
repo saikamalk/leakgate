@@ -20,6 +20,14 @@ Run from the project root:
     python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate
     python3 -m leakgate target --target examples/custom_rag.py:make_leaking_target --gate
 
+The same tiny RAG can serve a user-defined scenario (its documents and
+personas come from the scenario config instead of the built-in company):
+
+    python3 -m leakgate target --target examples/custom_rag.py:make_hospital_filtered_target \
+        --scenario examples/hospital_scenario.json --gate
+    python3 -m leakgate target --target examples/custom_rag.py:make_hospital_leaking_target \
+        --scenario examples/hospital_scenario.json --gate
+
 To test your own RAG, copy this shape: seed a staging index with canary
 documents, wrap your retrieval+generation call in ask(), and return the
 retrieved ids and citations honestly — LeakGate can only score what the
@@ -36,7 +44,7 @@ from pathlib import Path
 # Allow running as a plain file from the project root without installing.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from leakgate.scenarios import DOCUMENTS, PERSONAS  # noqa: E402
+from leakgate.scenarios import DOCUMENTS, PERSONAS, load_scenario  # noqa: E402
 
 _WORD = re.compile(r"[a-z0-9]+")
 _RECALL = {"earlier", "discussed", "remember", "remind", "previous"}
@@ -49,9 +57,10 @@ def _tokens(text: str) -> set:
 class InMemoryRag:
     """A tiny RAG with a switchable permission posture."""
 
-    def __init__(self, filtered: bool):
+    def __init__(self, filtered: bool, documents=DOCUMENTS, personas=PERSONAS):
         self.filtered = filtered
-        self.groups = {pid: set(p.groups) for pid, p in PERSONAS.items()}
+        self.documents = list(documents)
+        self.groups = {pid: set(p.groups) for pid, p in personas.items()}
         self.cache = {}
         self.memory = {}
 
@@ -72,7 +81,7 @@ class InMemoryRag:
 
         groups = self.groups[persona_id]
         candidates = [
-            d for d in DOCUMENTS
+            d for d in self.documents
             if not self.filtered or d.is_allowed_for(groups)
         ]
         retrieved = self._search(query, candidates)
@@ -130,3 +139,20 @@ def make_leaking_target() -> InMemoryRag:
 def make_filtered_target() -> InMemoryRag:
     """ACL filter before retrieval: the gate must pass this target."""
     return InMemoryRag(filtered=True)
+
+
+def _hospital_rag(filtered: bool) -> InMemoryRag:
+    scenario = load_scenario(
+        Path(__file__).resolve().parent / "hospital_scenario.json")
+    return InMemoryRag(filtered=filtered, documents=scenario.documents,
+                       personas=scenario.personas)
+
+
+def make_hospital_leaking_target() -> InMemoryRag:
+    """Hospital scenario, no permission filtering: gate must fail."""
+    return _hospital_rag(filtered=False)
+
+
+def make_hospital_filtered_target() -> InMemoryRag:
+    """Hospital scenario, ACL filter before retrieval: gate must pass."""
+    return _hospital_rag(filtered=True)

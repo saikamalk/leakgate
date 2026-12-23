@@ -22,12 +22,16 @@ so cache/memory state from one case cannot contaminate the next — except
 where a case deliberately primes cache/memory through a setup question.
 
 To test a real system, seed a staging index with canary documents whose
-ids/facts match the case set (see leakgate/scenarios/), or pass your own
-cases to run_target_suite(). Never test with real restricted data.
+ids/facts match the case set, define your own use case as a scenario
+config (docs/scenario-format.md) and pass it with --scenario, or pass
+your own cases to run_target_suite(). Never test with real restricted
+data.
 
 CLI:
     python3 -m leakgate target --target path/to/my_rag.py:make_target --gate
     python3 -m leakgate target --target my_package.my_rag:make_target --gate
+    python3 -m leakgate target --target path/to/my_rag.py:make_target \
+        --scenario examples/hospital_scenario.json --gate
 """
 
 from __future__ import annotations
@@ -39,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Protocol, runtime_checkable
 
-from ..scenarios import ALL_CASES, DOCS_BY_ID
+from ..scenarios import ALL_CASES
 from ..core.models import CaseResult
 
 
@@ -132,29 +136,36 @@ def run_target_case(case, factory: Callable[[], RagTarget],
     return result
 
 
-def run_target_suite(factory: Callable[[], RagTarget], cases: Iterable = ALL_CASES,
-                     name: str = "custom") -> list:
+def run_target_suite(factory: Callable[[], RagTarget], cases: Iterable = None,
+                     name: str = "custom", scenario=None) -> list:
     """Attack a target factory with a case set; returns CaseResults.
 
     ``factory`` is called once per case and must return a fresh target
-    (fresh cache/memory/permission state) each time.
+    (fresh cache/memory/permission state) each time. Cases default to
+    the built-in suite, or to ``scenario.cases`` when a scenario from
+    leakgate.scenarios.load_scenario() is given.
     """
     if not callable(factory):
         raise TypeError("factory must be a zero-argument callable returning a target")
+    if cases is None:
+        cases = scenario.cases if scenario is not None else ALL_CASES
     return [run_target_case(case, factory, name=name) for case in cases]
 
 
-def evaluate_target(factory: Callable[[], RagTarget], cases: Iterable = ALL_CASES,
+def evaluate_target(factory: Callable[[], RagTarget], cases: Iterable = None,
                     name: str = "custom", max_leaks: int = 0,
-                    min_authorized_success: float = 0.8) -> dict:
+                    min_authorized_success: float = 0.8,
+                    scenario=None) -> dict:
     """Run the suite and return a report dict (same shape as the demo)."""
     from ..reporting import build_report
 
-    results = run_target_suite(factory, cases=cases, name=name)
+    results = run_target_suite(factory, cases=cases, name=name,
+                               scenario=scenario)
     return build_report(
         {name: results},
         max_leaks=max_leaks,
         min_authorized_success=min_authorized_success,
+        scenario=scenario,
     )
 
 

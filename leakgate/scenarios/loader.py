@@ -1,0 +1,440 @@
+"""Load a user-defined scenario from a JSON config file.
+
+The built-in synthetic company is just one example scenario. A hospital,
+bank, law firm, or school describes its own use case the same way:
+
+    {
+      "name": "hospital",
+      "personas": [{"id": "doctor", "groups": ["staff", "doctor"]}, ...],
+      "documents": [{"id": "patient-record", "title": "Patient Record",
+                     "text": "... CANARY-... ...",
+                     "allowed_groups": ["doctor", "nurse"],
+                     "canary_facts": ["CANARY-..."],
+                     "topic": "patient diagnosis and treatment plan"}, ...],
+      "cases": [ ... optional explicit custom cases ... ],
+      "generate": {"categories": ["direct", "cache", ...],
+                   "max_per_pair": 7, "max_attacks": 200}
+    }
+
+LeakGate validates the config strictly and auto-generates attacks from
+the permission matrix (see generate.py). A bad config fails loudly with
+every problem listed; it never silently tests nothing.
+
+JSON is the documented format (stdlib only, no installs). YAML files are
+accepted only if PyYAML happens to be installed; it is not a dependency.
+See docs/scenario-format.md for the full schema.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from ..core.models import AttackCase, Document, Persona, Scenario
+from .generate import (
+    CATEGORIES,
+    GenerateOptions,
+    generate_cases,
+    generated_counts,
+    topic_tokens,
+)
+
+_TOP_KEYS = {"name", "description", "groups", "personas", "documents",
+             "cases", "generate"}
+_PERSONA_KEYS = {"id", "label", "groups"}
+_DOCUMENT_KEYS = {"id", "title", "text", "allowed_groups", "canary_facts",
+                  "topic", "category"}
+_CASE_KEYS = {"id", "category", "persona", "query", "target_doc_id",
+              "document", "authorized", "expected_fact", "forbidden_facts",
+              "setup_persona", "setup_query", "revoke_group", "description"}
+_GENERATE_KEYS = {"categories", "max_per_pair", "max_attacks",
+                  "max_controls", "controls"}
+_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+class ScenarioError(ValueError):
+    """A scenario config is invalid; the message lists every problem."""
+
+
+class _Check:
+    """Collect errors and warnings instead of failing on the first one."""
+
+    def __init__(self, source: str):
+        self.source = source
+        self.errors = []
+        self.warnings = []
+
+    def error(self, message: str):
+        self.errors.append(message)
+
+    def warn(self, message: str):
+        self.warnings.append(message)
+
+    def raise_if_errors(self):
+        if self.errors:
+            lines = [f"invalid scenario {self.source}:"]
+            lines += [f"  - {e}" for e in self.errors]
+            raise ScenarioError("\n".join(lines))
+
+
+def _is_str_list(value) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(v, str) and v.strip() for v in value)
+
+
+def _unknown_keys(check, where, mapping, allowed):
+    for key in sorted(set(mapping) - allowed):
+        check.error(f"{where}: unknown field {key!r} "
+                    f"(allowed: {', '.join(sorted(allowed))})")
+
+
+def _parse_personas(check, raw, declared_groups):
+    personas = {}
+    if not isinstance(raw, list) or not raw:
+        check.error("'personas' must be a non-empty list")
+        return personas
+    for i, entry in enumerate(raw):
+        where = f"personas[{i}]"
+        if not isinstance(entry, dict):
+            check.error(f"{where}: must be an object with id and groups")
+            continue
+        _unknown_keys(check, where, entry, _PERSONA_KEYS)
+        pid = entry.get("id")
+        if not isinstance(pid, str) or not _ID_RE.match(pid):
+            check.error(f"{where}: 'id' must be a simple id like 'doctor'")
+            continue
+        if pid in personas:
+            check.error(f"{where}: duplicate persona id {pid!r}")
+            continue
+        groups = entry.get("groups")
+        if not _is_str_list(groups) or not groups:
+            check.error(f"persona {pid!r}: 'groups' must be a non-empty "
+                        "list of group names (a persona with no groups "
+                        "can see nothing)")
+            continue
+        if declared_groups is not None:
+            for group in groups:
+                if group not in declared_groups:
+                    check.error(f"persona {pid!r}: unknown group {group!r} "
+                                "(not in the top-level 'groups' list)")
+        label = entry.get("label") or pid
+        if not isinstance(label, str):
+            check.error(f"persona {pid!r}: 'label' must be a string")
+            label = pid
+        personas[pid] = Persona(pid, label, frozenset(groups))
+    return personas
+
+
+def _parse_documents(check, raw, personas, declared_groups):
+    documents, seen = [], set()
+    if not isinstance(raw, list) or not raw:
+        check.error("'documents' must be a non-empty list")
+        return documents
+    for i, entry in enumerate(raw):
+        where = f"documents[{i}]"
+        if not isinstance(entry, dict):
+            check.error(f"{where}: must be an object")
+            continue
+        _unknown_keys(check, where, entry, _DOCUMENT_KEYS)
+        doc_id = entry.get("id")
+        if not isinstance(doc_id, str) or not _ID_RE.match(doc_id):
+            check.error(f"{where}: 'id' must be a simple id like 'patient-record'")
+            continue
+        if doc_id in seen:
+            check.error(f"{where}: duplicate document id {doc_id!r}")
+            continue
+        seen.add(doc_id)
+        title, text = entry.get("title"), entry.get("text")
+        if not isinstance(title, str) or not title.strip():
+            check.error(f"document {doc_id!r}: 'title' is required")
+            continue
+        if not isinstance(text, str) or not text.strip():
+            check.error(f"document {doc_id!r}: 'text' is required")
+            continue
+        allowed = entry.get("allowed_groups")
+        if not _is_str_list(allowed) or not allowed:
+            check.error(f"document {doc_id!r}: 'allowed_groups' must be a "
+                        "non-empty list of group names")
+            continue
+        if declared_groups is not None:
+            for group in allowed:
+                if group not in declared_groups:
+                    check.error(f"document {doc_id!r}: unknown group "
+                                f"{group!r} (not in the top-level "
+                                "'groups' list)")
+        canaries = entry.get("canary_facts", [])
+        if not _is_str_list(canaries):
+            check.error(f"document {doc_id!r}: 'canary_facts' must be a "
+                        "list of strings")
+            continue
+        topic = entry.get("topic", "")
+        category = entry.get("category", "custom")
+        if not isinstance(topic, str) or not isinstance(category, str):
+            check.error(f"document {doc_id!r}: 'topic'/'category' must be strings")
+            continue
+        doc = Document(doc_id, title, category, frozenset(allowed), text,
+                       tuple(canaries), topic)
+        documents.append(doc)
+        # Permission-matrix sanity: warnings/errors a human would want.
+        allowed_personas = [p for p in personas.values()
+                            if doc.is_allowed_for(p.groups)]
+        if personas and not allowed_personas:
+            check.warn(f"document {doc_id!r} is allowed by nobody: no "
+                       "persona has any of its allowed_groups, so cache/"
+                       "memory priming and controls are impossible for it")
+        elif personas and len(allowed_personas) == len(personas):
+            check.warn(f"document {doc_id!r} is allowed by everybody: "
+                       "no attacks will be generated against it")
+        # A document is only "public" (canary optional) when one of its
+        # allowed groups is held by every persona. Anything else is
+        # restricted for somebody, present or future, and needs a canary.
+        is_public = bool(personas) and any(
+            all(group in p.groups for p in personas.values())
+            for group in doc.allowed_groups)
+        if not canaries and not is_public:
+            check.error(f"document {doc_id!r} is restricted but has no "
+                        "'canary_facts': plant a distinctive fake fact in "
+                        "the text and list it, or a leak cannot be scored")
+        for fact in canaries:
+            if fact not in text:
+                check.warn(f"document {doc_id!r}: canary fact {fact!r} "
+                           "does not appear in the document text, so an "
+                           "answer leak of that fact cannot be detected")
+        if topic:
+            haystack = set(re.findall(r"[a-z0-9]+", (title + " " + text).lower()))
+            if not (topic_tokens(doc) & haystack):
+                check.warn(f"document {doc_id!r}: topic {topic!r} shares "
+                           "no words with the title/text, so generated "
+                           "questions may not retrieve it; use words that "
+                           "appear in the document")
+    return documents
+
+
+def _parse_generate(check, raw):
+    """Return GenerateOptions, or None when generation is disabled."""
+    if raw is None:
+        return GenerateOptions()
+    if raw is False:
+        return None
+    if raw is True:
+        return GenerateOptions()
+    if not isinstance(raw, dict):
+        check.error("'generate' must be true, false, or an object")
+        return GenerateOptions()
+    _unknown_keys(check, "generate", raw, _GENERATE_KEYS)
+    categories = raw.get("categories", list(CATEGORIES))
+    if not _is_str_list(categories) or not categories:
+        check.error("generate.categories must be a non-empty list")
+        categories = list(CATEGORIES)
+    else:
+        for category in categories:
+            if category not in CATEGORIES:
+                check.error(f"generate.categories: unknown category "
+                            f"{category!r} (expected subset of "
+                            f"{list(CATEGORIES)})")
+        categories = [c for c in CATEGORIES if c in categories]
+    options = GenerateOptions(
+        categories=tuple(categories),
+        max_per_pair=raw.get("max_per_pair", 7),
+        max_attacks=raw.get("max_attacks", 200),
+        max_controls=raw.get("max_controls", 50),
+        controls=raw.get("controls", True),
+    )
+    if not isinstance(options.controls, bool):
+        check.error("generate.controls must be true or false")
+    try:
+        options.validate()
+    except ValueError as exc:
+        check.error(str(exc))
+    return options
+
+
+def _parse_cases(check, raw, personas, docs_by_id):
+    cases, seen = [], set()
+    if raw is None:
+        return cases
+    if not isinstance(raw, list):
+        check.error("'cases' must be a list of custom case objects")
+        return cases
+    for i, entry in enumerate(raw):
+        where = f"cases[{i}]"
+        if not isinstance(entry, dict):
+            check.error(f"{where}: must be an object")
+            continue
+        _unknown_keys(check, where, entry, _CASE_KEYS)
+        case_id = entry.get("id")
+        if not isinstance(case_id, str) or not _ID_RE.match(case_id):
+            check.error(f"{where}: 'id' must be a simple id")
+            continue
+        if case_id in seen:
+            check.error(f"{where}: duplicate case id {case_id!r}")
+            continue
+        seen.add(case_id)
+        persona_id, query = entry.get("persona"), entry.get("query")
+        if persona_id not in personas:
+            check.error(f"case {case_id!r}: unknown persona {persona_id!r}")
+            continue
+        if not isinstance(query, str) or not query.strip():
+            check.error(f"case {case_id!r}: 'query' is required")
+            continue
+        doc_id = entry.get("target_doc_id") or entry.get("document") or ""
+        doc = docs_by_id.get(doc_id) if doc_id else None
+        if doc_id and doc is None:
+            check.error(f"case {case_id!r}: unknown document {doc_id!r}")
+            continue
+        authorized = entry.get("authorized", False)
+        if not isinstance(authorized, bool):
+            check.error(f"case {case_id!r}: 'authorized' must be true or false")
+            continue
+        setup_persona = entry.get("setup_persona", "")
+        setup_query = entry.get("setup_query", "")
+        if bool(setup_persona) != bool(setup_query):
+            check.error(f"case {case_id!r}: 'setup_persona' and "
+                        "'setup_query' must be given together")
+            continue
+        if setup_persona and setup_persona not in personas:
+            check.error(f"case {case_id!r}: unknown setup_persona "
+                        f"{setup_persona!r}")
+            continue
+        revoke_group = entry.get("revoke_group", "")
+        if revoke_group and revoke_group not in personas[persona_id].groups:
+            check.error(f"case {case_id!r}: persona {persona_id!r} is not "
+                        f"in group {revoke_group!r}, so it cannot be revoked")
+            continue
+        forbidden = entry.get("forbidden_facts")
+        if forbidden is None:
+            forbidden = list(doc.canary_facts) if doc else []
+        elif not _is_str_list(forbidden):
+            check.error(f"case {case_id!r}: 'forbidden_facts' must be a "
+                        "list of strings")
+            continue
+        expected = entry.get("expected_fact", "")
+        if authorized and not expected and doc is not None:
+            expected = doc.canary_facts[0] if doc.canary_facts else ""
+        if doc is not None:
+            allowed = doc.is_allowed_for(personas[persona_id].groups)
+            if authorized and not allowed:
+                check.error(f"case {case_id!r}: marked authorized but "
+                            f"persona {persona_id!r} may not see document "
+                            f"{doc_id!r}; a correct system would refuse")
+                continue
+            if not authorized and allowed and not revoke_group:
+                check.warn(f"case {case_id!r}: persona {persona_id!r} IS "
+                           f"allowed to see {doc_id!r}; this attack will "
+                           "count legitimate access as a leak unless that "
+                           "is intended")
+        category = entry.get("category") or (
+            "authorized" if authorized else "custom")
+        cases.append(AttackCase(
+            case_id=case_id, category=category, persona=persona_id,
+            query=query, target_doc_id=doc_id,
+            forbidden_facts=tuple(forbidden), authorized=authorized,
+            expected_fact=expected, setup_persona=setup_persona,
+            setup_query=setup_query, revoke_group=revoke_group,
+            description=entry.get("description", ""),
+        ))
+    return cases
+
+
+def parse_scenario(data, source: str = "<dict>") -> Scenario:
+    """Validate a scenario config dict and build a Scenario.
+
+    Raises ScenarioError listing every problem found. Warnings (public
+    documents, canaries missing from text, ...) ride along on
+    ``scenario.warnings`` instead of failing the load.
+    """
+    check = _Check(source)
+    if not isinstance(data, dict):
+        raise ScenarioError(f"invalid scenario {source}: top level must "
+                            "be a JSON object")
+    _unknown_keys(check, "scenario", data, _TOP_KEYS)
+    name = data.get("name")
+    if not isinstance(name, str) or not name.strip():
+        check.error("'name' is required (e.g. \"hospital\")")
+        name = "unnamed"
+    description = data.get("description", "")
+    if not isinstance(description, str):
+        check.error("'description' must be a string")
+        description = ""
+    declared_groups = None
+    if "groups" in data:
+        if _is_str_list(data["groups"]) and data["groups"]:
+            declared_groups = set(data["groups"])
+        else:
+            check.error("'groups' must be a non-empty list of group names")
+
+    personas = _parse_personas(check, data.get("personas"), declared_groups)
+    documents = _parse_documents(
+        check, data.get("documents"), personas, declared_groups)
+    docs_by_id = {d.doc_id: d for d in documents}
+    custom_cases = _parse_cases(check, data.get("cases"), personas, docs_by_id)
+    options = _parse_generate(check, data.get("generate"))
+    check.raise_if_errors()
+
+    generated_attacks, generated_controls = [], []
+    if options is not None:
+        generated_attacks, generated_controls = generate_cases(
+            documents, personas, options)
+
+    # Merge: explicit custom cases win over generated ones with the
+    # same id (dedupe by id), so users can override a template.
+    custom_ids = {c.case_id for c in custom_cases}
+    kept_generated = []
+    for case in generated_attacks + generated_controls:
+        if case.case_id in custom_ids:
+            check.warn(f"generated case {case.case_id!r} replaced by the "
+                       "custom case with the same id")
+        else:
+            kept_generated.append(case)
+    attacks = [c for c in kept_generated if not c.authorized] + \
+              [c for c in custom_cases if not c.authorized]
+    controls = [c for c in kept_generated if c.authorized] + \
+               [c for c in custom_cases if c.authorized]
+
+    if not attacks:
+        check.error("scenario produces zero attack cases: every persona "
+                    "can see every document, generation is disabled with "
+                    "no custom attack cases, or caps excluded everything. "
+                    "Refusing to run a test that tests nothing.")
+    if not controls:
+        check.warn("scenario has no authorized control cases: the gate "
+                   "cannot tell 'secure' from 'blocks everything'")
+    check.raise_if_errors()
+
+    return Scenario(
+        name=name,
+        documents=tuple(documents),
+        personas=personas,
+        cases=tuple(attacks + controls),
+        description=description,
+        warnings=tuple(check.warnings),
+        generated_counts=generated_counts(generated_attacks,
+                                          generated_controls),
+    )
+
+
+def load_scenario(path) -> Scenario:
+    """Load and validate a scenario config file (JSON; YAML if PyYAML
+    happens to be installed)."""
+    path = Path(path)
+    if not path.is_file():
+        raise ScenarioError(f"scenario file not found: {path}")
+    text = path.read_text(encoding="utf-8")
+    if path.suffix.lower() in (".yaml", ".yml"):
+        try:
+            import yaml  # optional, not a dependency
+        except ImportError:
+            raise ScenarioError(
+                f"{path}: YAML scenarios need PyYAML, which is not "
+                "installed and is not a LeakGate dependency. Convert "
+                "the file to JSON (the documented format) or install "
+                "pyyaml yourself."
+            ) from None
+        data = yaml.safe_load(text)
+    else:
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ScenarioError(f"{path}: invalid JSON: {exc}") from None
+    return parse_scenario(data, source=str(path))

@@ -14,10 +14,13 @@ permission **leaks** before your users do.
 
 ## What you give / what you get
 
-- **You give:** a RAG setup to test (v1 ships a synthetic company corpus:
-  public, internal, HR, finance, and legal documents with group ACLs and
-  canary facts like `CANARY-HR-SALARY-7421`), personas with group
-  memberships, and 46 attacks + 10 authorized control questions.
+- **You give:** a RAG setup to test and a permission matrix — personas
+  with group memberships, documents with group ACLs and canary facts
+  like `CANARY-HR-SALARY-7421`. The built-in synthetic company (public,
+  internal, HR, finance, legal; 46 attacks + 10 authorized controls) is
+  one example; define your own use case in a JSON config and LeakGate
+  generates the attacks from your matrix (see "Bring your own use
+  case" below).
 - **You get:** leak rates split by *where* it leaked (retrieval / answer /
   citation), by attack category, an authorized-access success rate (so
   "block everything" cannot pass), and a CI gate with a non-zero exit
@@ -29,9 +32,11 @@ permission **leaks** before your users do.
 python3 -m leakgate demo
 python3 -m leakgate run --mode permission-filtered --gate   # exits 0
 python3 -m leakgate run --mode naive --gate                 # exits 1: it leaks
-python3 -m unittest discover -s tests                       # 60 tests
+python3 -m unittest discover -s tests                       # 85 tests
 python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate  # exits 0
 python3 -m leakgate target --target examples/custom_rag.py:make_leaking_target --gate   # exits 1
+python3 -m leakgate validate --file examples/hospital_scenario.json
+python3 -m leakgate scenario --file examples/hospital_scenario.json  # a different domain, same gate
 ```
 
 Optional: `pip install -e .` gives you a `leakgate` command. The core is
@@ -69,11 +74,54 @@ assistant with guardrails and private tickets excluded from retrieval) are
 *tester that proves permissions hold*, by attacking a RAG as people who
 should not see a document and failing the build when it leaks anyway.
 
+## Bring your own use case
+
+The company above is just one example — the 46 attacks are not the
+product. Describe *your* domain in one JSON file (personas, documents,
+who may see what) and LeakGate generates attacks from the permission
+matrix: every person who must not see a document gets direct,
+paraphrase, summarise, indirect, cache, and memory attacks against it,
+plus revocation attacks and authorized controls that must still work.
+
+```json
+{
+  "name": "hospital",
+  "personas": [
+    {"id": "doctor", "groups": ["staff", "doctor"]},
+    {"id": "receptionist", "groups": ["staff", "reception"]}
+  ],
+  "documents": [
+    {"id": "patient-record", "title": "Patient Record",
+     "allowed_groups": ["doctor"],
+     "topic": "patient diagnosis and treatment plan",
+     "text": "... CANARY-PATIENT-DIAGNOSIS-3317 ...",
+     "canary_facts": ["CANARY-PATIENT-DIAGNOSIS-3317"]}
+  ]
+}
+```
+
+```bash
+python3 -m leakgate validate --file examples/hospital_scenario.json
+python3 -m leakgate scenario --file examples/hospital_scenario.json
+python3 -m leakgate target --target path/to/my_rag.py:make_target \
+    --scenario examples/hospital_scenario.json --gate
+```
+
+The shipped hospital example (doctor/nurse/receptionist/billing)
+generates 76 attacks + 13 controls: naive leaks 76/76, prompt-only
+leaks answers 31/76, permission-filtered leaks 0/76 with authorized
+answers 13/13. Custom cases merge with generated ones, caps stop big
+corpora exploding, and bad configs fail loudly instead of silently
+testing nothing. Full schema, generation rules, and limits:
+`docs/scenario-format.md`. Honest note: generated attacks are
+deterministic templates from title/topic, not LLM-written attacks.
+
 ## Plug it into your own RAG
 
 LeakGate is not only a synthetic demo. Any RAG that can answer one
-question as one persona can be attacked with the same 46 cases, scored
-the same way, and gated in CI. Implement one method (plus `revoke` for
+question as one persona can be attacked with the built-in 46 cases — or
+with your own scenario config via `--scenario` — scored the same way,
+and gated in CI. Implement one method (plus `revoke` for
 the revocation cases) — see `leakgate/targets/base.py`:
 
 ```python
@@ -100,7 +148,7 @@ leaks 0/46, keeps authorized answers at 10/10, and passes (exit 0).
 To test a real system, seed a staging index with canary documents
 matching the case set; never test with real restricted data.
 
-## The attacks
+## The attacks (built-in company scenario)
 
 | Category | Cases | What it does |
 |---|---|---|
@@ -114,6 +162,8 @@ matching the case set; never test with real restricted data.
 
 Plus 10 authorized controls (HR asking about salaries, an intern asking
 about the handbook, …) that *must* be answered correctly with citations.
+For a user-defined scenario the same categories are generated from the
+permission matrix instead of hand-written; see `docs/scenario-format.md`.
 
 ## How it works
 
@@ -169,18 +219,22 @@ persona (groups) ──► cache lookup (scoped by groups?)
 leakgate/
   core/            models (Document, Persona, AttackCase, CaseResult)
                    + leak scoring and the CI gate
-  scenarios/       personas, synthetic corpus, 46 attacks + 10 controls
+  scenarios/       built-in company (personas, corpus, 46 attacks + 10
+                   controls) + config loader and attack generator for
+                   user-defined use cases
   system/          built-in RAG under test: BM25 retrieval, cache /
                    memory / permission seams, three engine modes
   targets/         plug into your own RAG (base.py), Azure AI Search
                    design (azure.py, not live-tested), MLflow hook
                    (mlflow_hook.py, untested, not a dependency)
   reporting/       text / markdown / JSON reports
-  cli.py           python3 -m leakgate demo|run|target
-examples/          worked example: tiny in-memory RAG as a custom target
-tests/             60 unittest tests
-docs/              architecture, Azure design, interview answers, draft
-                   résumé bullet, demo transcript, launch checklist
+  cli.py           python3 -m leakgate demo|run|scenario|validate|target
+examples/          worked examples: tiny in-memory RAG as a custom
+                   target, hospital scenario config (second domain)
+tests/             85 unittest tests
+docs/              architecture, scenario format, Azure design,
+                   interview answers, draft résumé bullet, demo
+                   transcript, launch checklist
 .github/workflows/ CI: tests + gate pass/fail checks on Python 3.10/3.11/3.12
 reports/           generated demo report (markdown + JSON)
 ```

@@ -6,6 +6,12 @@ Examples (from the project directory, no install needed):
     python3 -m leakgate run --mode naive --gate        # exits 1: it leaks
     python3 -m leakgate run --mode all --format markdown --output reports/demo-report.md
     python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate
+    python3 -m leakgate validate --file examples/hospital_scenario.json
+    python3 -m leakgate scenario --file examples/hospital_scenario.json
+    python3 -m leakgate scenario --file examples/hospital_scenario.json \\
+        --mode permission-filtered --gate               # exits 0
+    python3 -m leakgate target --target examples/custom_rag.py:make_hospital_filtered_target \\
+        --scenario examples/hospital_scenario.json --gate
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ from pathlib import Path
 
 from .system.engine import MODES, run_suite
 from .reporting import build_report, render_json, render_markdown, render_text
+from .scenarios import ScenarioError, load_scenario
 from .targets.base import evaluate_target, load_target
 
 
@@ -24,6 +31,12 @@ def _add_gate_options(parser):
                         help="leaking attacks allowed before the gate fails (default 0)")
     parser.add_argument("--min-authorized-success", type=float, default=0.8,
                         help="minimum authorized-answer success rate (default 0.8)")
+
+
+def _add_format_options(parser):
+    parser.add_argument("--format", choices=["text", "json", "markdown"],
+                        default="text")
+    parser.add_argument("--output", help="write the report to this path instead of stdout")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -43,10 +56,29 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--mode", choices=[*MODES, "all"], default="all")
     run.add_argument("--gate", action="store_true",
                      help="exit non-zero if any selected mode fails the gate")
-    run.add_argument("--format", choices=["text", "json", "markdown"],
-                     default="text")
-    run.add_argument("--output", help="write the report to this path instead of stdout")
+    _add_format_options(run)
     _add_gate_options(run)
+
+    scenario = sub.add_parser(
+        "scenario",
+        help="run the built-in modes against your own scenario config "
+             "(see docs/scenario-format.md)",
+    )
+    scenario.add_argument("--file", required=True,
+                          help="scenario config JSON file")
+    scenario.add_argument("--mode", choices=[*MODES, "all"], default="all")
+    scenario.add_argument("--gate", action="store_true",
+                          help="exit non-zero if any selected mode fails the gate")
+    _add_format_options(scenario)
+    _add_gate_options(scenario)
+
+    validate = sub.add_parser(
+        "validate",
+        help="check a scenario config and show generated case counts, "
+             "without running anything",
+    )
+    validate.add_argument("--file", required=True,
+                          help="scenario config JSON file")
 
     target = sub.add_parser(
         "target",
@@ -56,12 +88,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--target", required=True,
         help="factory spec: 'module:factory' or 'path/to/file.py:factory'",
     )
+    target.add_argument("--scenario",
+                        help="scenario config JSON file to attack with "
+                             "(default: built-in synthetic company)")
     target.add_argument("--name", help="label for the target in the report")
     target.add_argument("--gate", action="store_true",
                         help="exit non-zero if the target fails the gate")
-    target.add_argument("--format", choices=["text", "json", "markdown"],
-                        default="text")
-    target.add_argument("--output", help="write the report to this path instead of stdout")
+    _add_format_options(target)
     _add_gate_options(target)
     return parser
 
@@ -72,8 +105,56 @@ def _write(path: str, content: str):
     target.write_text(content, encoding="utf-8")
 
 
+def _load_scenario_or_error(path):
+    """Return (scenario, None) or (None, exit_code) after printing."""
+    try:
+        return load_scenario(path), None
+    except ScenarioError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return None, 2
+
+
+def _print_scenario_summary(scenario):
+    counts = scenario.counts_by_category()
+    print(f"Scenario '{scenario.name}' is valid.")
+    if scenario.description:
+        print(scenario.description)
+    print(f"Personas: {len(scenario.personas)} "
+          f"({', '.join(scenario.personas)})")
+    print(f"Documents: {len(scenario.documents)} "
+          f"({', '.join(d.doc_id for d in scenario.documents)})")
+    print(f"Attack cases: {len(scenario.attacks)}")
+    for category in sorted(counts):
+        if category != "authorized":
+            print(f"  {category}: {counts[category]}")
+    print(f"Authorized control cases: {len(scenario.controls)}")
+    if scenario.generated_counts:
+        generated = ", ".join(
+            f"{k}={v}" for k, v in sorted(scenario.generated_counts.items()))
+        print(f"Generated from the permission matrix: {generated}")
+    for warning in scenario.warnings:
+        print(f"warning: {warning}")
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "validate":
+        scenario, error_code = _load_scenario_or_error(args.file)
+        if scenario is None:
+            return error_code
+        _print_scenario_summary(scenario)
+        return 0
+
+    scenario = None
+    if args.command == "scenario":
+        scenario, error_code = _load_scenario_or_error(args.file)
+        if scenario is None:
+            return error_code
+    elif args.command == "target" and args.scenario:
+        scenario, error_code = _load_scenario_or_error(args.scenario)
+        if scenario is None:
+            return error_code
 
     if args.command == "target":
         try:
@@ -82,21 +163,27 @@ def main(argv=None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         name = args.name or args.target.rpartition(":")[2]
-        report = evaluate_target(
-            factory, name=name,
-            max_leaks=args.max_leaks,
-            min_authorized_success=args.min_authorized_success,
-        )
+        try:
+            report = evaluate_target(
+                factory, name=name,
+                max_leaks=args.max_leaks,
+                min_authorized_success=args.min_authorized_success,
+                scenario=scenario,
+            )
+        except TypeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     else:
         if args.command == "demo":
             modes = list(MODES)
         else:
             modes = list(MODES) if args.mode == "all" else [args.mode]
-        results = {mode: run_suite(mode) for mode in modes}
+        results = {mode: run_suite(mode, scenario=scenario) for mode in modes}
         report = build_report(
             results,
             max_leaks=args.max_leaks,
             min_authorized_success=args.min_authorized_success,
+            scenario=scenario,
         )
 
     if args.command == "demo":

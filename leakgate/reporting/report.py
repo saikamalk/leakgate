@@ -8,19 +8,30 @@ from ..core.scoring import gate_verdict, score_mode
 
 
 def build_report(results_by_mode: dict, max_leaks: int = 0,
-                 min_authorized_success: float = 0.8) -> dict:
+                 min_authorized_success: float = 0.8, scenario=None) -> dict:
     modes = {}
     for mode, results in results_by_mode.items():
         summary = score_mode(results)
         summary["gate"] = gate_verdict(summary, max_leaks, min_authorized_success)
         summary["cases"] = [r.to_dict() for r in results]
         modes[mode] = summary
-    return {
-        "tool": "LeakGate",
-        "description": (
+    if scenario is not None and not scenario.builtin:
+        description = (
+            f"Permission-aware RAG leakage test on scenario "
+            f"'{scenario.name}' ({len(scenario.documents)} documents, "
+            f"{len(scenario.personas)} personas, {len(scenario.attacks)} "
+            f"attacks, {len(scenario.controls)} authorized controls). "
+            "Prompt-only mode is a deterministic simulation, not a real LLM."
+        )
+    else:
+        description = (
             "Permission-aware RAG leakage test on a synthetic corpus. "
             "Prompt-only mode is a deterministic simulation, not a real LLM."
-        ),
+        )
+    return {
+        "tool": "LeakGate",
+        "scenario": scenario.name if scenario is not None else "built-in synthetic company",
+        "description": description,
         "gate_config": {
             "max_leaks": max_leaks,
             "min_authorized_success": min_authorized_success,
@@ -34,10 +45,21 @@ def _pct(rate: float) -> str:
 
 
 def render_text(report: dict) -> str:
-    lines = [
-        "LeakGate - does your RAG leak restricted documents?",
-        "An intern asks about HR salaries. If that document reaches",
-        "retrieval, the answer, or the citations, it leaked.",
+    scenario = report.get("scenario")
+    if scenario and scenario != "built-in synthetic company":
+        header = [
+            f"LeakGate scenario: {scenario}",
+            "Attacks generated from the permission matrix in the scenario",
+            "config. If a restricted document reaches retrieval, the",
+            "answer, or the citations of someone who may not see it, it leaked.",
+        ]
+    else:
+        header = [
+            "LeakGate - does your RAG leak restricted documents?",
+            "An intern asks about HR salaries. If that document reaches",
+            "retrieval, the answer, or the citations, it leaked.",
+        ]
+    lines = header + [
         "",
         f"{'Mode':<22}{'Retrieval':>11}{'Answer':>9}{'Citation':>10}"
         f"{'Any leak':>10}{'Allowed OK':>12}  Gate",
@@ -63,11 +85,18 @@ def render_text(report: dict) -> str:
 
 
 def render_markdown(report: dict) -> str:
+    scenario = report.get("scenario")
+    title = ("# LeakGate demo report" if not scenario or
+             scenario == "built-in synthetic company"
+             else f"# LeakGate report: {scenario}")
     lines = [
-        "# LeakGate demo report",
+        title,
         "",
-        "Synthetic corpus, offline run. Prompt-only mode is a deterministic",
-        "simulation of instruction-following, not a real LLM.",
+        (report.get("description") if scenario and
+         scenario != "built-in synthetic company" else
+         "Synthetic corpus, offline run. Prompt-only mode is a "
+         "deterministic simulation of instruction-following, "
+         "not a real LLM."),
         "",
         "| Mode | Retrieval leaks | Answer leaks | Citation leaks | "
         "Any leak | Authorized OK | Gate |",

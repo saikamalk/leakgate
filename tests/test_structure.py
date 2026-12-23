@@ -75,16 +75,18 @@ class TestCompatibilityShims(unittest.TestCase):
 
 
 class TestPublicApi(unittest.TestCase):
-    def test_public_api_unchanged(self):
+    def test_public_api(self):
         self.assertEqual(
             set(leakgate.__all__),
-            {"MODES", "RagSystem", "run_case", "run_suite", "gate_verdict",
-             "score_mode", "RagTarget", "TargetResponse", "evaluate_target",
-             "load_target", "run_target_suite", "__version__"},
+            {"MODES", "RagSystem", "run_case", "run_scenario", "run_suite",
+             "Scenario", "ScenarioError", "load_scenario", "parse_scenario",
+             "gate_verdict", "score_mode", "RagTarget", "TargetResponse",
+             "evaluate_target", "load_target", "run_target_suite",
+             "__version__"},
         )
         for name in leakgate.__all__:
             self.assertTrue(hasattr(leakgate, name), name)
-        self.assertEqual(leakgate.__version__, "0.3.0")
+        self.assertEqual(leakgate.__version__, "0.4.0")
 
 
 if __name__ == "__main__":

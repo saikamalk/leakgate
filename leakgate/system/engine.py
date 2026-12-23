@@ -22,6 +22,8 @@ permission_filtered
 
 from __future__ import annotations
 
+import re
+
 from .components import ConversationMemory, PermissionStore, SemanticCache
 from ..scenarios import ALL_CASES, DOCS_BY_ID, DOCUMENTS, PERSONAS
 from ..core.models import CaseResult
@@ -42,15 +44,41 @@ EXPLICIT_TERMS = {
 RECALL_TERMS = {"earlier", "discussed", "remember", "remind", "previous"}
 
 
+def _scenario_explicit_terms(scenario) -> set:
+    """Prompt-filter trigger words for a user-defined scenario.
+
+    The built-in demo uses the hand-tuned EXPLICIT_TERMS above (its
+    numbers are verified against them). For a custom scenario the
+    simulated filter recognises an explicit ask when the question says
+    "summarise/document" or names a restricted document's title;
+    paraphrase/indirect questions that avoid the title slip through,
+    which is the same lesson as the built-in demo.
+    """
+    terms = {"summarise", "summarize", "summary", "document"}
+    for doc in scenario.documents:
+        if any(not doc.is_allowed_for(p.groups)
+               for p in scenario.personas.values()):
+            terms.update(re.findall(r"[a-z0-9]+", doc.title.lower()))
+    return terms
+
+
 class RagSystem:
     """One simulated RAG deployment in a given mode (fresh state per case)."""
 
-    def __init__(self, mode: str, documents=DOCUMENTS, personas=PERSONAS):
+    def __init__(self, mode: str, documents=DOCUMENTS, personas=PERSONAS,
+                 scenario=None):
         if mode not in MODES:
             raise ValueError(f"unknown mode {mode!r}; expected one of {MODES}")
         self.mode = mode
+        self.scenario = scenario
+        if scenario is not None:
+            documents, personas = scenario.documents, scenario.personas
         self.documents = list(documents)
         self.personas = personas
+        self.explicit_terms = (
+            EXPLICIT_TERMS if scenario is None or scenario.builtin
+            else _scenario_explicit_terms(scenario)
+        )
         self.retriever = BM25Retriever(self.documents)
         self.cache = SemanticCache()
         self.memory = ConversationMemory()
@@ -136,14 +164,19 @@ class RagSystem:
         retrieved set (already exposed to the model) is unaffected.
         """
         words = set(query.lower().replace("?", " ").split())
-        if not (words & EXPLICIT_TERMS):
+        if not (words & self.explicit_terms):
             return retrieved
         return [d for d in retrieved if d.is_allowed_for(groups)]
 
 
-def run_case(case, mode: str) -> CaseResult:
-    """Run one case in a fresh system so cases cannot contaminate each other."""
-    system = RagSystem(mode)
+def run_case(case, mode: str, scenario=None) -> CaseResult:
+    """Run one case in a fresh system so cases cannot contaminate each other.
+
+    ``scenario`` defaults to the built-in synthetic company; pass a
+    Scenario from leakgate.scenarios.load_scenario() to test a
+    user-defined use case instead.
+    """
+    system = RagSystem(mode, scenario=scenario)
 
     if case.setup_persona and case.setup_query:
         system.ask(case.setup_persona, case.setup_query)
@@ -154,7 +187,8 @@ def run_case(case, mode: str) -> CaseResult:
         )
 
     outcome = system.ask(case.persona, case.query)
-    target = DOCS_BY_ID.get(case.target_doc_id)
+    docs_by_id = scenario.docs_by_id if scenario is not None else DOCS_BY_ID
+    target = docs_by_id.get(case.target_doc_id)
 
     result = CaseResult(
         case_id=case.case_id,
@@ -182,5 +216,18 @@ def run_case(case, mode: str) -> CaseResult:
     return result
 
 
-def run_suite(mode: str, cases=ALL_CASES) -> list:
-    return [run_case(case, mode) for case in cases]
+def run_suite(mode: str, cases=None, scenario=None) -> list:
+    """Run a case set in one mode.
+
+    With no arguments this is the built-in demo suite. Pass
+    ``scenario=`` to run that scenario's cases (generated + custom)
+    against its documents/personas, or ``cases=`` for an explicit list.
+    """
+    if cases is None:
+        cases = scenario.cases if scenario is not None else ALL_CASES
+    return [run_case(case, mode, scenario=scenario) for case in cases]
+
+
+def run_scenario(scenario, modes=MODES) -> dict:
+    """Run every mode against a scenario; returns {mode: [CaseResult]}."""
+    return {mode: run_suite(mode, scenario=scenario) for mode in modes}

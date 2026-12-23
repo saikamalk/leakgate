@@ -26,6 +26,12 @@ happens. This file is a plan, not a record of anything done.
       `system/`, `targets/`, `reporting/`, with compatibility shims
       at the old flat paths; see `docs/architecture.md`. Local
       verification done; push + CI re-confirmation still pending
+- [x] User-defined scenarios (v0.4.0): JSON config loader with strict
+      validation, attacks auto-generated from the permission matrix,
+      hospital example domain (`examples/hospital_scenario.json`,
+      76 attacks + 13 controls), `scenario`/`validate` CLI commands,
+      `target --scenario`; built-in demo numbers unchanged, 85 tests.
+      Local only so far; push + CI re-confirmation pending
 - [ ] Sai reviews README, demo, interview answers, résumé bullet draft
 
 ## Public launch — each step requires Sai approval

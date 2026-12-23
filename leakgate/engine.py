@@ -6,8 +6,9 @@ from .system.engine import (
     RECALL_TERMS,
     RagSystem,
     run_case,
+    run_scenario,
     run_suite,
 )
 
-__all__ = ["MODES", "RagSystem", "run_case", "run_suite",
+__all__ = ["MODES", "RagSystem", "run_case", "run_scenario", "run_suite",
            "EXPLICIT_TERMS", "RECALL_TERMS"]

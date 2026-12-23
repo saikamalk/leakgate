@@ -3,7 +3,7 @@
 Do not use until Sai approves the wording and the project is public.
 Every number below is from the verified local demo
 (`reports/demo-report.md`): 46 attacks, 10 authorized controls,
-synthetic corpus, 60 passing tests.
+synthetic corpus, 85 passing tests.
 
 ## Bullet options (pick one, tailor per role)
 
@@ -15,13 +15,16 @@ synthetic corpus, 60 passing tests.
    46/46, prompt-only protection leaked answers 31/46, and
    permission-filtered retrieval leaked 0/46 while keeping authorized
    answers at 10/10; generic Target interface lets any RAG be attacked
-   with the same suite (worked example: unfiltered 44/46 leaks, filtered 0/46).
+   with the same suite (worked example: unfiltered 44/46 leaks, filtered
+   0/46), and user-defined JSON scenario configs auto-generate attacks
+   from any permission matrix (hospital example: 76 attacks, filtered
+   0/76, controls 13/13).
 
 2. Designed and measured why prompt-only RAG protection fails: restricted
    documents reached retrieval in 46/46 attacks and answers still leaked
    in 31/46 (paraphrase, cache, memory, revocation seams), versus 0/46
    with ACL filtering before retrieval, group-scoped caching, and
-   per-persona memory; 60 unit tests, offline reproducible demo.
+   per-persona memory; 85 unit tests, offline reproducible demo.
 
 ## 30-second pitch
 
