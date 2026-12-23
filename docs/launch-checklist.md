@@ -1,65 +1,70 @@
-# LeakGate launch checklist — private repo ready for Sai's review, nothing public yet
+# LeakGate launch checklist
 
-Every public step below **requires Sai's explicit approval** before it
-happens. This file is a plan, not a record of anything done.
+This file is the plan for making LeakGate public. Nothing here is
+public yet. The repo is private and ready for Sai's review.
 
-## Before launch (local, can be done without approval)
+**Every public step needs Sai's explicit approval before it
+happens.** This file is a plan, not permission.
 
-- [x] README: 10-second story, quickstart, verified numbers, honest
-      limits, prior-art note, differentiation vs Acme/Hmlet
-- [x] Generic Target interface + worked example (`examples/custom_rag.py`)
-- [x] CI workflow file (`.github/workflows/ci.yml`): tests on
-      Python 3.10/3.11/3.12, permission-filtered gate pass, naive and
-      prompt-only expected-fail checks, example target checks, packaging
-- [x] Packaging sanity: `pip install -e .` in a clean venv, `leakgate`
-      console script verified (v0.3.0)
-- [x] Demo transcript from real output (`docs/demo-transcript.md`)
-- [ ] Optional: record a short terminal GIF from the transcript
+## Done already
+
+- [x] README in simple English: the intern story, what you give and
+      get, verified numbers, short quickstart, honest limits
+- [x] Step-by-step guide: [how-to-use.md](how-to-use.md) — see it
+      work, test your own use case, test your own chatbot
+- [x] Full command list moved to [commands.md](commands.md), so the
+      README stays short
+- [x] Plug-in interface for testing your own chatbot, with a worked
+      example ([../examples/custom_rag.py](../examples/custom_rag.py))
+- [x] Your-own-use-case support (version 0.4.0): JSON scenario file,
+      attacks created from the permission list, hospital example
+      with 76 attacks and 13 control questions, 85 tests passing
+- [x] Code reorganised into clear folders (version 0.3.0):
+      `core/`, `scenarios/`, `system/`, `targets/`, `reporting/`
+- [x] Automatic checks on GitHub (CI): tests on Python 3.10, 3.11,
+      and 3.12; safe setup must pass the gate; unsafe setups must
+      fail it; example chatbot checks; install check
 - [x] Private repo created: https://github.com/saikamalk/leakgate
-      (Private verified, all 31 files on main)
-- [x] CI green on GitHub: Python 3.10/3.11/3.12, run
-      https://github.com/saikamalk/leakgate/actions/runs/51401063765
-      (first run failed at setup — Python 3.9 unavailable on the
-      runner; matrix moved to 3.10-3.12, fail-fast off)
-- [x] CI badge added to README
-- [x] Refactored into subpackages (v0.3.0): `core/`, `scenarios/`,
-      `system/`, `targets/`, `reporting/`, with compatibility shims
-      at the old flat paths; see `docs/architecture.md`. Local
-      verification done; push + CI re-confirmation still pending
-- [x] User-defined scenarios (v0.4.0): JSON config loader with strict
-      validation, attacks auto-generated from the permission matrix,
-      hospital example domain (`examples/hospital_scenario.json`,
-      76 attacks + 13 controls), `scenario`/`validate` CLI commands,
-      `target --scenario`; built-in demo numbers unchanged, 85 tests.
-      Local only so far; push + CI re-confirmation pending
-- [ ] Sai reviews README, demo, interview answers, résumé bullet draft
+      (private, verified)
+- [x] CI green on GitHub for the refactor and scenario commits,
+      Python 3.10/3.11/3.12
+- [x] CI badge added to the README
+- [x] Demo transcript from real terminal output:
+      [demo-transcript.md](demo-transcript.md)
 
-## Public launch — each step requires Sai approval
+## Next step, not done yet
 
-1. **Make the private repo public** — `saikamalk/leakgate` already
-   exists (private, CI green), description: "Permission-aware RAG
-   leakage tester — attacks a RAG as different personas and fails the
-   build if restricted facts leak through retrieval, citations, cache,
-   memory, or revocation lag." Topics: `rag`, `llm`, `security`,
-   `evaluation`, `rbac`, `acl`, `python`, `ci`.
-2. **Code + CI already pushed and green** (see above); re-confirm
-   the latest run is green immediately before going public.
-3. **README assets**: add the terminal GIF/screenshot at the top once
-   recorded; CI badge already added.
-4. **Pin plan**: pin FieldLock, LeakGate, Acme; unpin Hmlet
-   (reads as a take-home). Requires Sai approval.
-5. **Optional PyPI**: publish `leakgate` (check name availability;
-   project-scoped token only). Requires Sai approval.
-6. **Optional LinkedIn post**: draft first, Sai approves exact text
-   before posting. Honest framing: measured synthetic demo, prompt-only
-   is a simulation, prior art exists — no world-first claim.
-7. **Résumé**: add the approved bullet from `docs/resume-bullet.md`
-   only after the repo is public.
+- [ ] **Terminal GIF for the README top** — a short animation of the
+      demo running: unsafe setup leaks 46/46, safe setup leaks 0/46.
+      This is the next step. It is not recorded yet.
+- [ ] Sai reviews the README, how-to-use guide, interview answers,
+      and the draft résumé bullet
 
-## Later phase (deferred by Sai, 2026-12-23)
+## Public launch — each step needs Sai's approval
 
-- Connect Acme as LeakGate's first real target: adapter/case study
-  attacking Acme's tool-level RBAC, cross-user memory, and revocation,
-  with cross-links in both READMEs. Sai's words: "First let's focus on
-  our new project. Let's connect acme later." Do not start until Sai
-  says so.
+1. **Make the private repo public.** `saikamalk/leakgate` already
+   exists, private, with CI green. Suggested topics: `rag`, `llm`,
+   `security`, `evaluation`, `rbac`, `acl`, `python`, `ci`.
+2. **Re-check CI is green** on the latest commit, right before
+   going public.
+3. **Add the terminal GIF** at the top of the README, once recorded.
+   The CI badge is already there.
+4. **Pin plan:** pin FieldLock, LeakGate, and Acme on the GitHub
+   profile; unpin Hmlet, which reads like a take-home assignment.
+5. **Optional PyPI publish:** `pip install leakgate`. Check the name
+   is free first. Use a project-scoped token only.
+6. **Optional LinkedIn post:** draft first; Sai approves the exact
+   text before posting. Honest framing: measured demo on fake data,
+   prompt-only is a simulation, prior art exists, no world-first
+   claim.
+7. **Résumé:** add the approved bullet from
+   [resume-bullet.md](resume-bullet.md) only after the repo is
+   public.
+
+## Later, only when Sai says so
+
+- Connect Acme as LeakGate's first real target: attack Acme's tool
+  permissions, cross-user memory, and permission removal, with links
+  between the two READMEs. Sai's words on 2026-12-23: "First let's
+  focus on our new project. Let's connect acme later." Do not start
+  until Sai says so.

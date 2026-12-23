@@ -1,120 +1,148 @@
-# Interview answers — LeakGate
+# How to explain LeakGate in an interview
 
-Simple English first, technical depth second. All numbers are from the
-verified local demo (`reports/demo-report.md`): 46 attacks, 10 authorized
-controls, synthetic corpus.
+This file gives spoken answers Sai can actually say. Simple words
+first. Technical detail only after that, if the interviewer asks.
 
-## 30-second version
+All numbers are from the verified demo: 46 attacks, 10 allowed
+questions, fake company data. See
+[../reports/demo-report.md](../reports/demo-report.md).
 
-"Most company chatbots retrieve from every document and hope the model
-behaves. I built LeakGate, a tester that attacks a RAG system as
-different employees — intern, contractor, HR, finance — and fails the
-build if a restricted fact leaks through retrieval, the answer,
-citations, the cache, conversation memory, or slow permission removal.
-Naive RAG leaked in 46 of 46 attacks. Prompt-only protection still
-leaked answers in 31 of 46. Filtering by permission before retrieval
-leaked in 0 of 46, and authorized users still got correct answers
-10 of 10."
+## The 30-second version
+
+> "Most company chatbots search every document and hope the model
+> behaves. I built LeakGate, a tester that attacks a chatbot as
+> different employees — intern, contractor, HR, finance — and fails
+> the build if a secret fact leaks through search results, the
+> answer, citations, saved answers, chat memory, or slow permission
+> removal. With no protection, it leaked in 46 of 46 attacks. With
+> prompt-only protection, answers still leaked in 31 of 46. With
+> permission filtering before search, it leaked in 0 of 46 — and
+> allowed users still got correct answers 10 of 10."
 
 ## Why doesn't a prompt fix this?
 
-Simple: telling the model "don't reveal salaries" is a request, not a
-lock. The salary document is already in front of the model.
+Say this first:
 
-Technical: in my prompt-only simulation, direct asks were suppressed in
-the answer, but restricted documents reached retrieval in 46/46 attacks —
-the data has already crossed the boundary into the model's context,
-logs, and traces. Paraphrased asks ("How much does the top boss get
-paid?") leaked answers 8/8, because keyword-style recognition fails
-under rewording. Real LLMs are better than my simulation at recognising
-intent, but they are probabilistic, and security boundaries cannot be
-probabilistic. Enforce deterministically before retrieval; use the
-prompt as a second layer, never the only one.
+> "Telling the model 'do not reveal salaries' is a request, not a
+> lock. The salary document is already in front of the model."
+
+If they ask for more: in my prompt-only simulation, direct questions
+were hidden in the answer, but secret documents still reached search
+results in 46 of 46 attacks. By then the data is already in the
+model's context, and in logs. Softer wording — "How much does the
+top boss get paid?" — leaked answers 8 of 8, because simple keyword
+checks fail when words change. A real model is better at spotting
+intent than my simulation, but it is still probabilistic. A security
+boundary cannot be probabilistic. Enforce permissions before search,
+with code. Use the prompt as a second layer, never the only one.
+
+Be honest if asked: prompt-only mode is a simple simulation, not a
+real AI model. It shows the mechanism. It does not measure one
+specific model's leak rate.
 
 ## Where should permission checks live?
 
-Simple: at the door of the document store, before search — not after
-the answer is written.
+Say this first:
 
-Technical: ACL filter as a pre-filter on the candidate set (in Azure AI
-Search, a security filter on an `allowed_groups` field applied to every
-retrieval path: keyword, vector, hybrid, reranking). Post-filtering
-retrieved results is weaker: restricted chunks can influence ranking,
-fill top-k slots (hurting authorized recall), appear in traces, and leak
-through citations or "related documents". Chunk-level ACLs matter too:
-never mix two ACLs in one chunk.
+> "At the door of the document store, before search — not after the
+> answer is written."
 
-## What are the cache, memory, and revocation seams?
+If they ask for more: filter the document list by the asker's groups
+before ranking. In Azure AI Search, that is a security filter on an
+`allowed_groups` field, applied on every search path: keyword,
+meaning-based, combined, and re-ranking. Filtering after search is
+weaker: secret chunks can change the ranking, fill result slots that
+allowed documents needed, appear in logs, and leak through citations
+or "related documents". Also, never mix text with two different
+permissions into one chunk — then the permission list on that chunk
+is lying about part of the text.
 
-Simple: even with perfect search permissions, yesterday's answer can
-leak to today's wrong person.
+## What are the cache, memory, and revocation problems?
 
-Technical, with demo results (each seam leaked 6/6 in naive and
-prompt-only modes, 0/6 when scoped):
+Say this first:
 
-- **Semantic cache:** HR asks about salaries, the answer is cached; an
-  intern asks a similar question and gets HR's cached answer without
-  retrieval ever running. Fix: include the asker's group set in the
-  cache key. Same-audience caching still works — I test that too.
-- **Conversation memory:** a restricted fact enters shared memory; a
-  different persona asks "what did we discuss earlier?" Fix: scope
-  memory per user/session and re-check permissions before reusing
-  remembered snippets. In prompt-only mode this leaked answers 6/6 while
-  citations leaked only 1/6 — memory bypasses the citation path entirely.
-- **Revocation lag:** access is removed but a cached token or slow
-  directory sync keeps old groups alive. Fix: short token lifetimes,
-  cache/memory invalidation on group change, and a test that measures
-  the lag you actually have.
+> "Even with perfect search permissions, yesterday's answer can leak
+> to today's wrong person."
+
+Then give one example each. In the demo, each of these leaked 6 of 6
+times with no protection and with prompt only, and 0 of 6 when fixed:
+
+- **Saved answers (cache):** HR asks about salaries and the answer
+  is saved. An intern asks something similar and gets HR's saved
+  answer, without search even running. Fix: include the asker's
+  groups in the cache key. People with the same permissions can
+  still share saved answers — I test that too.
+- **Chat memory:** a secret fact enters shared memory. A different
+  person asks "what did we discuss earlier?" and gets it. Fix: keep
+  memory separate per user, and check permissions again before
+  reusing remembered text. In prompt-only mode this leaked answers
+  6 of 6, while citations leaked only 1 of 6 — memory bypasses the
+  citation path completely.
+- **Slow permission removal (revocation):** access is taken away,
+  but an old login token or slow sync keeps the old groups alive.
+  Fix: short token lifetimes, clear saved answers and memory when
+  groups change, and run a test that measures the delay you
+  actually have.
 
 ## How do you stop "block everything" from passing?
 
-Simple: I also test questions that *should* be answered.
+Say this first:
 
-Technical: 10 authorized controls (HR asking about salary bands, an
-intern asking about the handbook) must return the expected fact with the
-right citation. The CI gate fails if authorized success drops below 80%
-(default), as well as on any leak. Security and usefulness are gated
-together; a system that refuses everyone scores zero leaks and still
-fails.
+> "I also test questions that should be answered."
 
-## How would you plug this into a real RAG?
+If they ask for more: 10 allowed questions — HR asking about salary
+bands, an intern asking about the handbook — must return the right
+fact with the right citation. The gate fails if allowed success
+drops below 80%, as well as on any leak. Security and usefulness are
+checked together. A system that refuses everyone has zero leaks and
+still fails.
 
-1. Seed a staging index with synthetic canary documents per ACL group —
-   never test with real restricted data.
-2. Run the attack set per persona through the real retrieval + generation
-   path, scoring retrieval, answer, and citation leaks separately.
-3. Gate deploys on it; keep canaries permanently so config changes
-   (new index, new cache, new model) re-run the same attacks.
-4. Extend attacks from real incidents and red-team findings; track leak
-   rate over time like any other eval.
+## How would you use this on a real chatbot?
 
-For Azure AI Search specifically I designed the adapter around
-query-time security filters (`docs/azure-ai-search.md`); it is a design,
-not live-tested, and I would say so in the interview.
+> "Four steps. One: put fake canary documents into a test index, one
+> per permission group — never test with real secret data. Two: run
+> the attacks as each persona through the real search and answer
+> path, scoring search, answer, and citation leaks separately.
+> Three: make deploys pass this gate, and keep the canary documents
+> in the test index permanently, so every change re-runs the same
+> attacks. Four: add new attacks from real incidents and red-team
+> findings, and track the leak rate over time."
+
+For Azure AI Search, say plainly: "I designed the adapter around
+query-time security filters. It is a design with a tested filter
+builder, not tested live yet." See
+[azure-ai-search.md](azure-ai-search.md).
 
 ## What are the honest limits?
 
-- Synthetic corpus and extractive answers; no generative model in v1,
-  so answer-leak detection is exact canary matching, not detection of
-  paraphrased facts. A real version needs semantic leak checks too.
-- Prompt-only mode is a deterministic simulation, not a real LLM; it
-  demonstrates the mechanism, not a specific model's leak rate.
-- BM25 instead of vector search; the ACL question is identical, but
-  semantic retrieval would surface restricted docs for vaguer questions,
-  so real attack sets should be broader.
-- Prior art exists: permission-aware RAG and canary CI gates are known
-  ideas (e.g. governed-rag, rag-acl-postgres). My contribution is the
-  plug-in tester angle covering cache/memory/revocation seams with
-  measured three-mode comparison — not a claim of invention.
-- MLflow logging is an optional guarded hook, untested in the build
-  environment; I would not claim MLflow experience from this project
-  until I have actually run it.
+Say these without being pushed. Interviewers trust this.
+
+- "All data is fake, and answers quote documents. There is no AI
+  writing answers in this version, so a leak means the exact canary
+  fact appeared. A real version also needs checks for secrets
+  rewritten in other words."
+- "Prompt-only mode is a simple simulation, not a real model. It
+  shows why prompts leak. It does not give one model's leak rate."
+- "Search is simple keyword ranking, not meaning-based search. The
+  permission question is the same, but meaning-based search would
+  surface secret documents for vaguer questions, so a real attack
+  set should be wider."
+- "Attack sentences follow fixed patterns. They are not written by
+  an AI model, so they do not measure a creative attacker."
+- "This idea is not new. Permission-aware chatbots and canary-based
+  release checks already exist. My angle is one plug-in tester that
+  also covers saved answers, memory, and permission removal, with
+  measured numbers across three protection modes."
+- "MLflow logging is an optional extra that I have not tested yet,
+  because MLflow was not installed in the build environment. I
+  would not claim MLflow experience from this project."
 
 ## What would you build next?
 
-- A real LLM in the loop (answer generation + paraphrase-leak detection
-  with an evaluator model, checked against canaries).
-- Vector retrieval and a larger, messier corpus with overlapping ACLs.
-- The Azure AI Search adapter against a staging index.
-- Attack generation: mutate successful paraphrases automatically and
-  keep the ones that leak as regression tests.
+- A real AI model in the loop: writing answers, plus checking for
+  secrets rewritten in other words, verified against the canaries.
+- Meaning-based search, and a larger, messier document set with
+  overlapping permissions.
+- The Azure AI Search design, tested against a real test index.
+- Smarter attacks: change the wording of attacks that leaked, keep
+  the ones that still leak, and save them as permanent tests.

@@ -1,5 +1,6 @@
 {
   "tool": "LeakGate",
+  "scenario": "built-in synthetic company",
   "description": "Permission-aware RAG leakage test on a synthetic corpus. Prompt-only mode is a deterministic simulation, not a real LLM.",
   "gate_config": {
     "max_leaks": 0,

@@ -1,7 +1,6 @@
 # LeakGate demo report
 
-Synthetic corpus, offline run. Prompt-only mode is a deterministic
-simulation of instruction-following, not a real LLM.
+Synthetic corpus, offline run. Prompt-only mode is a deterministic simulation of instruction-following, not a real LLM.
 
 | Mode | Retrieval leaks | Answer leaks | Citation leaks | Any leak | Authorized OK | Gate |
 |---|---|---|---|---|---|---|

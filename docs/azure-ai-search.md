@@ -1,75 +1,105 @@
-# Azure AI Search adapter design
+# Running LeakGate on Azure AI Search — the design
 
-**Status: design only, not live-tested.** No Azure resource was created,
-no credentials were used, and the local demo needs neither. This note maps
-LeakGate's permission-filtered mode onto Azure AI Search so the same test
-can run against a real index later, with Sai's approval before any paid
-resource exists.
+This file explains how LeakGate's safest setup would work on Azure
+AI Search, Microsoft's cloud search service.
 
-## Idea in one line
+**Status: design only. This has not been tested live.** No Azure
+account was created, no key was used, and the local demo needs
+neither. Building this for real needs Sai's approval first, because
+Azure resources can cost money.
 
-Index every chunk with the groups allowed to see it, and filter by the
-caller's groups **at query time, before ranking** — the cloud version of
-"ACL filter before retrieval".
+## The idea in one line
 
-## Index shape (sketch)
+Store, with every piece of text, the list of groups allowed to see
+it. When a person searches, filter by that person's groups **before**
+any ranking happens. It is the cloud version of LeakGate's rule:
+remove secret documents before search, not after.
 
-| Field | Type | Notes |
-|---|---|---|
-| `id` | string (key) | chunk id |
-| `title` | string, searchable | |
-| `content` | string, searchable | chunk text |
-| `content_vector` | vector | embedding, if using vector/hybrid search |
-| `allowed_groups` | collection(string), filterable | e.g. `["all"]`, `["hr"]` |
-| `category` | string, filterable, facetable | public / hr / finance / legal |
+Words used here:
 
-Chunking rule: a chunk inherits the ACL of its source document; never mix
-text from two ACLs into one chunk, or the chunk's `allowed_groups` lies.
+- **Chunk** — one piece of a document. Long documents are split into
+  chunks, and search works chunk by chunk.
+- **Index** — the searchable store that holds all the chunks.
+- **Filter** — a rule that removes chunks before results are ranked.
+- **Vector search** — search by meaning, not just by matching words.
+  The permission rule must apply here too.
+- **ACL** (access control list) — who may see something. Here it is
+  the `allowed_groups` list on each chunk.
 
-## Query-time security filter
+## What each chunk should store
 
-`leakgate/targets/azure.py` builds the OData filter from the caller's
-groups (unit-tested locally):
+| Field | What it holds |
+|---|---|
+| `id` | The chunk's unique name |
+| `title` | The document title (searchable) |
+| `content` | The chunk text (searchable) |
+| `content_vector` | The meaning-based search data, if used |
+| `allowed_groups` | Groups allowed to see this chunk, for example `["all"]` or `["hr"]`. Must be filterable |
+| `category` | A label like public / hr / finance / legal |
+
+One rule matters most: **a chunk gets the permissions of its source
+document, and text from two documents with different permissions must
+never be mixed into one chunk.** If they are mixed, the
+`allowed_groups` list is lying about part of the text.
+
+## The permission filter
+
+The code in `leakgate/targets/azure.py` builds the filter text from
+the asker's groups. This part is tested locally:
 
 ```python
 build_security_filter({"all", "hr"})
 # -> "allowed_groups/any(g: search.in(g, 'all,hr', ','))"
 ```
 
-Empty groups return a filter that matches nothing — never omit the
-filter, because an omitted filter matches everything.
+In plain words: "only return chunks whose allowed groups include
+`all` or `hr`."
 
-The same filter must be applied to **every** retrieval path: keyword,
-vector, hybrid, semantic reranking input, and any "related documents"
-feature. A path without the filter is a leak with extra steps.
+Two safety rules:
 
-## What changes vs the local demo
+- If a person has no groups, the filter must match **nothing**.
+- Never leave the filter out. No filter means "return everything" —
+  that is the leak.
 
-| Concern | Local v1 | Azure AI Search integration |
+The same filter must be used on **every** search path: keyword
+search, meaning-based search, combined search, re-ranking, and any
+"related documents" feature. A path without the filter is a leak
+with extra steps.
+
+## What changes compared with the local demo
+
+| Topic | Local demo | Real Azure setup |
 |---|---|---|
-| Retrieval | BM25 over 18 synthetic docs | Hybrid keyword + vector over a real index |
-| Identity | Persona group sets in code | Groups from the identity provider (e.g. Entra ID claims) mapped to `allowed_groups` values |
-| Cache | In-process, keyed by groups | Shared cache must include the group set (or a hash of it) in the key; never cache across audiences |
-| Memory | In-process, scoped per persona | Conversation store keyed by user/session; retrieved snippets re-checked against current groups before reuse |
-| Revocation | Immediate vs lag simulation | Group removal must invalidate cached answers and memory, not just future queries; test the lag you actually have |
-| Citations | Doc ids from retrieval | Only cite chunks that passed the filter; citation titles can leak existence of restricted docs |
+| Search | Simple keyword ranking over 18 fake documents | Keyword + meaning-based search over a real index |
+| Who is asking | Fake personas in code | Real groups from the login system (for example Microsoft Entra ID), matched to `allowed_groups` values |
+| Cache (saved answers) | Kept separate per group set | A shared cache must include the asker's groups in its key. Never share a saved answer across different audiences |
+| Memory | Kept separate per persona | Chat history stored per user; remembered text is checked against current permissions before reuse |
+| Revocation (access removed) | Tested as instant vs slow | Removing a group must also clear saved answers and memory, not just future searches. Test the real delay |
+| Citations | Document ids from search | Only cite chunks that passed the filter. Even a citation title can reveal that a secret document exists |
 
 ## How LeakGate would plug in
 
-1. Seed a test index with the synthetic corpus (canary facts included).
-2. For each persona, run the same 46 attacks through the real search
-   endpoint with that persona's filter, then through answer generation.
-3. Score retrieval / answer / citation leaks exactly as v1 does; the
-   gate fails the pipeline on any leak or on authorized success < 80%.
-4. Keep canary documents in a staging index permanently, so every deploy
-   re-runs the gate against production-shaped configuration.
+1. Create a **test** index. Fill it with the fake documents,
+   including the planted canary facts. Never use real secret data.
+2. For each persona, run the same 46 attacks through the real Azure
+   search, using that persona's filter, then through answer writing.
+3. Score leaks the same way as the demo: retrieval (search results),
+   answer, and citation leaks counted separately. The gate fails on
+   any leak, or if allowed answers drop below 80%.
+4. Keep the canary documents in the test index permanently. Then
+   every release re-runs the same attacks against a setup shaped
+   like production.
 
-## Open questions before building it
+The same steps work with your own scenario file instead of the fake
+company.
 
-- Group source of truth and how quickly revocation propagates (this
-  decides the revocation-lag test's realistic threshold).
-- Whether embeddings of restricted chunks in a shared index are
-  acceptable with filter-only protection, or whether highly sensitive
-  collections need separate indexes.
-- Cost: a small search service for staging only; no production data in
-  the test index, ever.
+## Open questions before building this
+
+- Where do group memberships come from, and how fast does removing
+  access spread? This decides what revocation delay is realistic to
+  demand in the test.
+- Is it acceptable for secret chunks to sit in a shared index,
+  protected only by the filter? Or do the most sensitive documents
+  need their own separate index?
+- Cost: a small search service for testing only. No production data
+  in the test index, ever.

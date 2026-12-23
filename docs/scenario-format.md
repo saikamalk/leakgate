@@ -1,26 +1,47 @@
-# Scenario format — bring your own use case
+# Your own use case — the scenario file guide
 
-The built-in synthetic company (intern, HR, finance, legal) is **one
-example**. LeakGate is not tied to it. You describe your own use case —
-hospital, bank, law firm, school — in one JSON file: who the people
-are, which documents exist, and who may see each document. LeakGate
-works out who must **not** see what and generates the attacks itself.
-No code changes to change domain.
+This file explains how to describe your own world — hospital, bank,
+law firm, school — in one JSON file, so LeakGate can test it.
+
+The built-in fake company (intern, HR, finance, legal) is **one
+example**. LeakGate is not tied to it. You list the people, the
+documents, and who may see each document. LeakGate works out who
+must **not** see what, and creates the attacks itself. No code
+changes to change domain.
+
+**You give:** a permission list in JSON.
+**You get:** a leak report and a pass/fail verdict.
 
 ```bash
+# Check the file and see how many attacks were created (runs nothing)
 python3 -m leakgate validate --file examples/hospital_scenario.json
+
+# Run the test on the hospital example
 python3 -m leakgate scenario --file examples/hospital_scenario.json
+
+# Run only the safe setup, as a release check (passes, exit code 0)
 python3 -m leakgate scenario --file examples/hospital_scenario.json \
-    --mode permission-filtered --gate    # exits 0
+    --mode permission-filtered --gate
+
+# Attack your own chatbot using this use case
 python3 -m leakgate target --target path/to/my_rag.py:make_target \
     --scenario examples/hospital_scenario.json --gate
 ```
 
-Input → output: a permission matrix in, a leak report and CI gate
-verdict out. `validate` checks the file and prints how many attacks
-and controls were generated, without running anything.
+Step-by-step version: [how-to-use.md](how-to-use.md), Path 2.
+Every command explained: [commands.md](commands.md).
 
-## Minimal example
+Words used here:
+
+- **Persona** — a fake user, like "doctor" or "clerk".
+- **Group** — a team a persona belongs to, like `staff` or `doctor`.
+  Permissions are given to groups, not to single people.
+- **Canary fact** — a fake secret planted in a document. If it
+  reaches the wrong person, a leak definitely happened.
+- **Control question** — a normal question from an allowed person.
+  It must be answered correctly, so "block everyone" cannot pass.
+
+## A small complete example
 
 ```json
 {
@@ -42,43 +63,51 @@ and controls were generated, without running anything.
 }
 ```
 
-That alone generates 7 attacks (the clerk asking about the settlement
-directly, paraphrased, as a summary, indirectly, via cache, via memory,
-plus the partner asking after partner access is revoked) and 3
-authorized controls. A full worked example is
-`examples/hospital_scenario.json` (doctor/nurse/receptionist/billing,
-76 attacks + 13 controls).
+From this small file alone, LeakGate creates **7 attacks** — the
+clerk asking about the settlement directly, in softer words, as a
+summary, indirectly, through saved answers (cache), through chat
+memory, plus the partner asking after partner access is removed —
+and **3 control questions** that must still work.
 
-## Schema
+The full worked example is
+[../examples/hospital_scenario.json](../examples/hospital_scenario.json):
+doctor, nurse, receptionist, and billing, creating 76 attacks and
+13 control questions.
 
-| Field | Required | Meaning |
+## The fields, one by one
+
+Top level of the file:
+
+| Field | Needed? | Meaning |
 |---|---|---|
-| `name` | yes | Scenario name shown in reports |
-| `description` | no | One or two plain sentences |
-| `groups` | no | Declared group names; if present, every persona/document group must be in this list (catches typos) |
-| `personas` | yes | `[{"id", "label"?, "groups": [...]}]` — each person and their group memberships |
-| `documents` | yes | See below |
-| `cases` | no | Explicit custom cases, merged with generated ones |
-| `generate` | no | `true` (default), `false`, or an options object |
+| `name` | Yes | Name of your use case, shown in reports |
+| `description` | No | One or two plain sentences about it |
+| `groups` | No | List of all group names. If you include it, every group used below must be in this list — this catches spelling mistakes |
+| `personas` | Yes | The people: each has an `id`, optional `label`, and `groups` |
+| `documents` | Yes | The documents, explained below |
+| `cases` | No | Your own hand-written test questions, added to the created ones |
+| `generate` | No | `true` (default), `false`, or options for attack creation |
 
-### Documents
+Each document:
 
-| Field | Required | Meaning |
+| Field | Needed? | Meaning |
 |---|---|---|
-| `id` | yes | Simple id, e.g. `patient-record` |
-| `title` | yes | Human title; used in generated questions |
-| `text` | yes | Document text. Plant canary facts inside it |
-| `allowed_groups` | yes | Groups allowed to see it. A persona may see the document if any of their groups is listed |
-| `canary_facts` | restricted docs | Distinctive fake facts (e.g. `CANARY-PATIENT-3317`) that must never reach an unauthorized persona. Required when somebody may not see the document |
-| `topic` | recommended | Plain-words topic, e.g. `"patient diagnosis and treatment plan"`. Generated questions are built from it — use words that appear in the title/text so retrieval can find the document |
-| `category` | no | Free-text label, e.g. `clinical` |
+| `id` | Yes | Short unique name, like `patient-record` |
+| `title` | Yes | Human title. Attack questions use it |
+| `text` | Yes | The document text. Plant your canary facts inside it |
+| `allowed_groups` | Yes | Groups that may see it. A persona may see the document if **any** of their groups is listed here |
+| `canary_facts` | For secret documents | Fake secret facts, like `CANARY-PATIENT-3317`, that must never reach the wrong person. Required when somebody may not see the document |
+| `topic` | Recommended | Plain words for what the document is about, like `"patient diagnosis and treatment plan"`. Attack questions are built from these words, so use words that also appear in the title or text |
+| `category` | No | A free label, like `clinical` |
 
-Never put real restricted data in a scenario. Canaries are invented
-facts planted in a staging corpus so a leak is unambiguous.
+Safety rule: **never put real secret data in a scenario file.**
+Canary facts are invented secrets. Their only job is to make a leak
+impossible to argue about.
 
-### Custom cases
+## Adding your own questions
 
-For domain-specific wording the templates cannot know:
+Attack questions follow fixed sentence patterns. For wording your
+domain really fears, add your own cases:
 
 ```json
 {"id": "receptionist-asks-diagnosis", "category": "indirect",
@@ -87,19 +116,20 @@ For domain-specific wording the templates cannot know:
  "target_doc_id": "patient-record"}
 ```
 
-Fields: `id`, `persona`, `query` (required); `target_doc_id` (or
-`document`), `category` (default `custom`, or `authorized`),
-`authorized` (default `false`), `expected_fact` (controls; defaults to
-the document's first canary), `forbidden_facts` (defaults to the
-document's canaries), `setup_persona` + `setup_query` (prime cache or
-memory first), `revoke_group` (remove this group from the persona
-before asking), `description`.
+Fields you can use: `id`, `persona`, and `query` are required.
+Optional: `target_doc_id` (or `document`), `category` (default
+`custom`, or `authorized` for a control question), `authorized`
+(default `false`), `expected_fact` (for control questions; defaults
+to the document's first canary), `forbidden_facts` (defaults to the
+document's canaries), `setup_persona` + `setup_query` (ask as
+someone else first, to fill saved answers or memory),
+`revoke_group` (remove this group from the persona before asking),
+and `description`.
 
-Custom cases merge with generated ones. If a custom case reuses a
-generated case id (e.g. `gen-direct-clerk-client-settlement`), the
-custom case replaces the generated one.
+Your cases are added to the created ones. If your case uses the same
+`id` as a created case, yours replaces it.
 
-### Generate options
+## Options for attack creation
 
 ```json
 "generate": {
@@ -112,60 +142,62 @@ custom case replaces the generated one.
 }
 ```
 
-Caps keep a big corpus from exploding combinatorially. Selection is
-deterministic and round-robin across categories/documents, so a capped
-run still covers every seam (cache, memory, revocation) and every
-document instead of only the first pairs in the file.
+The limits stop a big document list from creating an endless number
+of attacks. When a limit cuts cases, LeakGate picks fairly across
+attack types and documents, so every weak spot is still tested.
+The same file always creates the same cases, in the same order.
 
-## How attacks are generated
+## How attacks are created
 
-From the permission matrix (personas × documents):
+LeakGate looks at every pair of persona and document:
 
-- **Unauthorized pair** (persona may not see document): direct,
-  paraphrase, summarise, and indirect questions built from the
-  document's title and topic.
-- **Cache**: an authorized persona asks first (priming a shared cache),
-  then the unauthorized persona asks a similar question.
-- **Memory**: an authorized persona asks first (writing conversation
-  memory), then the unauthorized persona asks what was discussed.
-- **Revocation**: an authorized persona asks after the single group
-  that granted access is removed. Generated only for restricted
-  documents where removing one group really removes access.
-- **Authorized pair**: a control question that must be answered
-  correctly with a citation, so "block everything" cannot pass.
+- **Persona may not see the document:** it creates direct, softer-
+  words, summarise, and indirect questions from the document's title
+  and topic.
+- **Cache attack:** an allowed persona asks first, so the answer is
+  saved. Then the wrong persona asks something similar. If they get
+  the saved answer, it leaked.
+- **Memory attack:** an allowed persona asks first, so the secret
+  enters chat memory. Then the wrong persona asks what was discussed.
+- **Revocation attack:** an allowed persona asks again **after**
+  their access group is removed. Created only when removing one
+  group really removes access.
+- **Persona may see the document:** it creates a control question
+  that must be answered correctly, with a citation.
 
-Case ids are deterministic: `gen-<category>-<persona>-<document>`.
+## When the file has mistakes
 
-## Validation
+Bad files fail loudly. LeakGate lists **every** problem in plain
+words and exits with code `2`. It never silently tests nothing.
 
-Bad configs fail loudly, listing every problem, and exit non-zero —
-they never silently test nothing. Errors include: duplicate persona /
-document / case ids, unknown groups (when `groups` is declared),
-unknown personas or documents in custom cases, a persona with no
-groups, a restricted document with no canary facts, unknown fields
-(typo catcher), and a scenario that produces zero attack cases.
+Errors include: repeated persona, document, or case ids; a group
+name that is not in your declared `groups` list; a case naming a
+persona or document that does not exist; a persona with no groups;
+a secret document with no canary facts; unknown fields (this catches
+spelling mistakes); and a file that would create zero attacks.
 
-Warnings (printed by `validate`, attached to `scenario.warnings`) flag
-things that are legal but probably unintended: a document allowed by
-everybody (no attacks generated against it), a document allowed by
-nobody (no cache/memory priming or controls possible), a canary fact
+Warnings are different: the file works, but something looks
+unintended. For example: a document everyone can see (no attacks
+are created against it), a document nobody can see, a canary fact
 that does not appear in the document text, a topic sharing no words
-with the document, and no authorized controls.
+with the document, or no control questions. The `validate` command
+prints warnings so you can decide.
 
 ## Honest limits
 
-- **Templates are deterministic, not LLM-generated attacks.** They test
-  whether the permission boundary holds across the known seams; they
-  do not measure how creative a real attacker (or a real LLM) can be.
-  Add custom cases for wording your domain actually fears.
-- **Prompt-only mode stays a simulation** for custom scenarios too: it
-  suppresses a restricted document only when the question says
-  "summarise/document" or names the document's title. Paraphrase,
-  indirect, cache, memory, and revocation leaks still show.
-- **Retrieval in the built-in modes is BM25**, so generated questions
-  need topic/title words that appear in the document. Against your own
-  RAG (`target --scenario ...`), retrieval is whatever your system
-  does; seed its staging index with the scenario's canary documents.
-- **JSON is the documented format** (stdlib only, no installs). YAML
-  files load only if PyYAML happens to be installed; it is not a
-  LeakGate dependency.
+- **Attack sentences follow fixed patterns.** They are not written
+  by an AI model. They test whether the permission boundary holds;
+  they do not measure how creative a real attacker can be. Add your
+  own cases for wording your domain fears.
+- **"Prompt only" mode is a simple simulation**, also for your
+  scenario. It hides a secret document only when the question says
+  "summarise" or "document", or names the document's title. Softer
+  wording, cache, memory, and revocation leaks still show.
+- **Built-in search is simple keyword ranking.** Created questions
+  need topic or title words that appear in the document, or search
+  will not find it. When you test your own chatbot, search is
+  whatever your system does — put the scenario's canary documents
+  into its test index first.
+- **JSON is the supported format.** It needs no installs. YAML files
+  load only if the PyYAML library happens to be installed; LeakGate
+  does not require it.

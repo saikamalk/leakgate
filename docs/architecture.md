@@ -1,34 +1,49 @@
-# LeakGate architecture — what goes where
+# How the code is organised
+
+This file explains where each part of LeakGate lives, so a new reader
+can find things quickly.
 
 Simple version: LeakGate has five rooms, and each room has one job.
 
-| Package | One-line job |
+| Folder | Its one job |
 |---|---|
-| `leakgate/core/` | Shared words: data models (`Document`, `Persona`, `AttackCase`, `CaseResult`) and leak scoring + the CI gate. |
-| `leakgate/scenarios/` | The test story: the built-in company example (`personas.py`, `corpus.py`, `attacks.py` — 46 attacks + 10 controls), plus `loader.py` (validate a user JSON scenario config) and `generate.py` (auto-generate attacks/controls from any permission matrix). A `Scenario` (in `core/models.py`) is the unit everything else consumes, so the built-in company is just one scenario. |
-| `leakgate/system/` | The built-in RAG being tested: BM25 retrieval, the cache/memory/permission seams, and the three engine modes (naive, prompt-only, permission-filtered). |
-| `leakgate/targets/` | Plug LeakGate into someone else's RAG (`base.py`), plus optional integrations: Azure AI Search design (`azure.py`, not live-tested) and the MLflow hook (`mlflow_hook.py`, untested). |
-| `leakgate/reporting/` | Turn scored results into the text, markdown, and JSON reports. |
-| `leakgate/cli.py` | The command line (`demo`, `run`, `scenario`, `validate`, `target`) that wires everything together. |
+| `leakgate/core/` | Shared building blocks: the data types (document, persona, attack case, result), the leak scoring, and the pass/fail gate. |
+| `leakgate/scenarios/` | The test stories. The built-in fake company (people, documents, 46 attacks + 10 allowed questions), plus the loader that checks your JSON file and the creator that builds attacks from your permission list. |
+| `leakgate/system/` | The built-in chatbot being tested: keyword search, the cache (saved answers), the conversation memory, the permission store, and the three protection modes (no protection, prompt only, permission filter first). |
+| `leakgate/targets/` | Ways to test a chatbot that is not built in: the plug-in interface for your own chatbot (`base.py`), the Azure AI Search design (`azure.py`, not tested live), and the optional MLflow logging extra (`mlflow_hook.py`, untested). |
+| `leakgate/reporting/` | Turns scored results into readable reports: plain text, markdown, and JSON. |
+| `leakgate/cli.py` | The commands you type (`demo`, `run`, `scenario`, `validate`, `target`). This is the only place that wires all the rooms together. |
 
-## Which way do dependencies point?
+One idea holds it together: a **scenario** — people, documents, and
+test questions — is the single unit everything else works with. The
+built-in fake company is just one scenario. Your hospital JSON file
+becomes another scenario, and the same code tests both.
+
+## Which room may use which
 
 ```
 core  <-  scenarios, system, targets, reporting  <-  cli
 ```
 
-- `core/` depends on nothing else in LeakGate.
-- `scenarios/`, `system/`, `targets/`, and `reporting/` may use `core/`
-  (and `system/`/`targets/` use `scenarios/` for the case set).
-- `cli.py` is the only place that wires all of it together.
-- No circular imports: if a new file needs something from a package to
-  its right in the diagram, it probably belongs in `core/` instead.
+Read the arrows as "is used by":
+
+- `core/` uses nothing else in LeakGate. It is the foundation.
+- `scenarios/`, `system/`, `targets/`, and `reporting/` may use
+  `core/`. The `system/` and `targets/` rooms also use `scenarios/`
+  to get the test questions.
+- `cli.py` may use everything, because its job is to connect them.
+- No circles: if a new file needs something from a room to its right
+  in the diagram, that something probably belongs in `core/` instead.
+
+This keeps the code easy to change: scoring rules live in one place,
+and no room secretly depends on another room's insides.
 
 ## Old import paths still work
 
-Before v0.3.0 the package was flat (`leakgate/data.py`,
-`leakgate/engine.py`, …). Those files are now thin compatibility
-shims that re-export from the new homes, so existing imports like
-`from leakgate.data import DOCUMENTS` keep working. New code should
-import from the subpackages, e.g. `from leakgate.scenarios import
-DOCUMENTS`.
+Before version 0.3.0, all files sat flat in one folder
+(`leakgate/data.py`, `leakgate/engine.py`, and so on). Those old
+files still exist, but now they only forward to the new rooms. So old
+code like `from leakgate.data import DOCUMENTS` keeps working.
+
+New code should import from the rooms directly, for example
+`from leakgate.scenarios import DOCUMENTS`.
