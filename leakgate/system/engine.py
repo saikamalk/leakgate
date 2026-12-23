@@ -201,6 +201,7 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
         answer=outcome["answer"],
         cache_hit=outcome["cache_hit"],
         memory_used=outcome["memory_used"],
+        target_doc_id=case.target_doc_id,
     )
     if case.authorized:
         result.authorized_success = bool(

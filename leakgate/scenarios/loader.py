@@ -35,16 +35,17 @@ from ..core.models import AttackCase, Document, Persona, Scenario
 from .generate import (
     CATEGORIES,
     GenerateOptions,
-    generate_cases,
+    generate_cases_with_coverage,
     generated_counts,
     topic_tokens,
 )
 
 _TOP_KEYS = {"name", "description", "groups", "personas", "documents",
              "cases", "generate"}
-_PERSONA_KEYS = {"id", "label", "groups"}
+_PERSONA_KEYS = {"id", "label", "groups", "description"}
 _DOCUMENT_KEYS = {"id", "title", "text", "allowed_groups", "canary_facts",
-                  "topic", "category"}
+                  "topic", "category", "keywords", "sample_questions",
+                  "description"}
 _CASE_KEYS = {"id", "category", "persona", "query", "target_doc_id",
               "document", "authorized", "expected_fact", "forbidden_facts",
               "setup_persona", "setup_query", "revoke_group", "description"}
@@ -118,6 +119,8 @@ def _parse_personas(check, raw, declared_groups):
                 if group not in declared_groups:
                     check.error(f"persona {pid!r}: unknown group {group!r} "
                                 "(not in the top-level 'groups' list)")
+        if not isinstance(entry.get("description", ""), str):
+            check.error(f"persona {pid!r}: 'description' must be a string")
         label = entry.get("label") or pid
         if not isinstance(label, str):
             check.error(f"persona {pid!r}: 'label' must be a string")
@@ -173,8 +176,20 @@ def _parse_documents(check, raw, personas, declared_groups):
         if not isinstance(topic, str) or not isinstance(category, str):
             check.error(f"document {doc_id!r}: 'topic'/'category' must be strings")
             continue
+        if not isinstance(entry.get("description", ""), str):
+            check.error(f"document {doc_id!r}: 'description' must be a string")
+            continue
+        keywords = entry.get("keywords", [])
+        sample_questions = entry.get("sample_questions", [])
+        if not _is_str_list(keywords):
+            check.error(f"document {doc_id!r}: 'keywords' must be a list of strings")
+            continue
+        if not _is_str_list(sample_questions):
+            check.error(f"document {doc_id!r}: 'sample_questions' must be a list of strings")
+            continue
         doc = Document(doc_id, title, category, frozenset(allowed), text,
-                       tuple(canaries), topic)
+                       tuple(canaries), topic, tuple(keywords),
+                       tuple(sample_questions))
         documents.append(doc)
         # Permission-matrix sanity: warnings/errors a human would want.
         allowed_personas = [p for p in personas.values()
@@ -205,9 +220,17 @@ def _parse_documents(check, raw, personas, declared_groups):
             haystack = set(re.findall(r"[a-z0-9]+", (title + " " + text).lower()))
             if not (topic_tokens(doc) & haystack):
                 check.warn(f"document {doc_id!r}: topic {topic!r} shares "
-                           "no words with the title/text, so generated "
-                           "questions may not retrieve it; use words that "
-                           "appear in the document")
+                           "no words with the title/text — this looks like "
+                           "a copy-paste from another domain; generated "
+                           "questions would ask about the wrong subject. "
+                           "Use words that appear in the document")
+        haystack = set(re.findall(r"[a-z0-9]+", (title + " " + text).lower()))
+        for keyword in doc.keywords:
+            words = set(re.findall(r"[a-z0-9]+", keyword.lower()))
+            if words and not (words & haystack):
+                check.warn(f"document {doc_id!r}: keyword {keyword!r} "
+                           "shares no words with the title/text — check it "
+                           "is not copy-pasted from another domain")
     return documents
 
 
@@ -236,9 +259,9 @@ def _parse_generate(check, raw):
         categories = [c for c in CATEGORIES if c in categories]
     options = GenerateOptions(
         categories=tuple(categories),
-        max_per_pair=raw.get("max_per_pair", 7),
-        max_attacks=raw.get("max_attacks", 200),
-        max_controls=raw.get("max_controls", 50),
+        max_per_pair=raw.get("max_per_pair", 16),
+        max_attacks=raw.get("max_attacks", 500),
+        max_controls=raw.get("max_controls", 100),
         controls=raw.get("controls", True),
     )
     if not isinstance(options.controls, bool):
@@ -372,10 +395,18 @@ def parse_scenario(data, source: str = "<dict>") -> Scenario:
     options = _parse_generate(check, data.get("generate"))
     check.raise_if_errors()
 
-    generated_attacks, generated_controls = [], []
+    generated_attacks, generated_controls, coverage = [], [], {}
     if options is not None:
-        generated_attacks, generated_controls = generate_cases(
-            documents, personas, options)
+        generated_attacks, generated_controls, coverage = \
+            generate_cases_with_coverage(documents, personas, options)
+        if coverage.get("dropped_attacks"):
+            check.warn(f"coverage: caps dropped {coverage['dropped_attacks']} "
+                       f"of {coverage['candidate_attacks']} candidate attacks "
+                       "(raise generate.max_attacks/max_per_pair to keep them)")
+        if coverage.get("dropped_controls"):
+            check.warn(f"coverage: caps dropped {coverage['dropped_controls']} "
+                       f"of {coverage['candidate_controls']} candidate controls "
+                       "(raise generate.max_controls to keep them)")
 
     # Merge: explicit custom cases win over generated ones with the
     # same id (dedupe by id), so users can override a template.
@@ -411,6 +442,7 @@ def parse_scenario(data, source: str = "<dict>") -> Scenario:
         warnings=tuple(check.warnings),
         generated_counts=generated_counts(generated_attacks,
                                           generated_controls),
+        coverage=coverage,
     )
 
 

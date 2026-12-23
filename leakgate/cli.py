@@ -1,11 +1,13 @@
 """LeakGate command line.
 
 Examples (from the project directory, no install needed):
+    python3 -m leakgate init my_scenario.json   # create a starter scenario
     python3 -m leakgate demo
     python3 -m leakgate run --mode permission-filtered --gate
     python3 -m leakgate run --mode naive --gate        # exits 1: it leaks
     python3 -m leakgate run --mode all --format markdown --output reports/demo-report.md
     python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate
+    python3 -m leakgate target --http-config examples/http_target.example.json --gate
     python3 -m leakgate validate --file examples/hospital_scenario.json
     python3 -m leakgate scenario --file examples/hospital_scenario.json
     python3 -m leakgate scenario --file examples/hospital_scenario.json \\
@@ -17,13 +19,23 @@ Examples (from the project directory, no install needed):
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 from .system.engine import MODES, run_suite
 from .reporting import build_report, render_json, render_markdown, render_text
 from .scenarios import ScenarioError, load_scenario
+from .scenarios.starter import (
+    TARGET_STARTER,
+    check_scenario_dict,
+    default_scenario,
+    interactive_scenario,
+    scenario_from_folder,
+    slugify,
+)
 from .targets.base import evaluate_target, load_target
+from .targets.http import HttpTargetError, load_http_target
 
 
 def _add_gate_options(parser):
@@ -47,6 +59,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    init = sub.add_parser(
+        "init",
+        help="create a ready-to-edit starter scenario (no hand-written "
+             "JSON, canaries planted for you)",
+    )
+    init.add_argument("output", nargs="?", default=None,
+                      help="scenario file to create "
+                           "(default: my_scenario.json)")
+    init.add_argument("--interactive", action="store_true",
+                      help="answer a few simple questions instead of "
+                           "taking the defaults")
+    init.add_argument("--from-folder", metavar="FOLDER",
+                      help="build the scenario from .txt/.md files in "
+                           "this folder, one document per file")
+    init.add_argument("--with-target", metavar="FILE",
+                      help="also write a starter my_rag.py showing "
+                           "where to plug in your own chatbot")
+    init.add_argument("--force", action="store_true",
+                      help="overwrite the output file if it exists")
+
     demo = sub.add_parser("demo", help="run all three modes and print the comparison")
     _add_gate_options(demo)
     demo.add_argument("--output", help="also write a markdown report to this path")
@@ -67,6 +99,9 @@ def build_parser() -> argparse.ArgumentParser:
     scenario.add_argument("--file", required=True,
                           help="scenario config JSON file")
     scenario.add_argument("--mode", choices=[*MODES, "all"], default="all")
+    scenario.add_argument("--preview", action="store_true",
+                          help="print every generated question grouped by "
+                               "category, then exit without running")
     scenario.add_argument("--gate", action="store_true",
                           help="exit non-zero if any selected mode fails the gate")
     _add_format_options(scenario)
@@ -79,14 +114,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     validate.add_argument("--file", required=True,
                           help="scenario config JSON file")
+    validate.add_argument("--preview", action="store_true",
+                          help="also print every generated question grouped "
+                               "by category, so you can check the wording "
+                               "matches your domain before running")
 
     target = sub.add_parser(
         "target",
-        help="attack your own RAG via the Target interface (see leakgate/targets/base.py)",
+        help="attack your own RAG: a Python Target factory, or any "
+             "HTTP API described by a config file (no code)",
     )
-    target.add_argument(
-        "--target", required=True,
+    target_source = target.add_mutually_exclusive_group(required=True)
+    target_source.add_argument(
+        "--target",
         help="factory spec: 'module:factory' or 'path/to/file.py:factory'",
+    )
+    target_source.add_argument(
+        "--http-config", metavar="FILE",
+        help="JSON config describing your chatbot's HTTP API "
+             "(see examples/http_target.example.json)",
     )
     target.add_argument("--scenario",
                         help="scenario config JSON file to attack with "
@@ -132,18 +178,104 @@ def _print_scenario_summary(scenario):
         generated = ", ".join(
             f"{k}={v}" for k, v in sorted(scenario.generated_counts.items()))
         print(f"Generated from the permission matrix: {generated}")
+    cov = scenario.coverage
+    if cov:
+        print("Coverage:")
+        print(f"  unauthorized pairs covered: "
+              f"{cov['covered_unauthorized_pairs']}/{cov['unauthorized_pairs']}")
+        print(f"  authorized pairs covered: "
+              f"{cov['covered_authorized_pairs']}/{cov['authorized_pairs']}")
+        print(f"  categories per unauthorized pair: "
+              f"{cov['categories_per_pair_min']}-{cov['categories_per_pair_max']}")
+        print(f"  candidate attacks: {cov['candidate_attacks']}, "
+              f"selected: {cov['selected_attacks']}, "
+              f"dropped by caps: {cov['dropped_attacks']}")
+        print(f"  candidate controls: {cov['candidate_controls']}, "
+              f"selected: {cov['selected_controls']}, "
+              f"dropped by caps: {cov['dropped_controls']}")
+        for note in cov["zero_coverage"]:
+            print(f"  zero coverage: {note}")
     for warning in scenario.warnings:
         print(f"warning: {warning}")
 
 
+def _print_preview(scenario):
+    print(f"Preview of every case in scenario '{scenario.name}' "
+          "(check the wording matches your domain):")
+    by_category = {}
+    for case in scenario.cases:
+        by_category.setdefault(case.category, []).append(case)
+    for category in sorted(by_category):
+        print(f"\n[{category}] ({len(by_category[category])})")
+        for case in by_category[category]:
+            print(f"  {case.persona} -> {case.target_doc_id}: {case.query}")
+
+
+def _run_init(args) -> int:
+    output = Path(args.output or "my_scenario.json")
+    # Refuse to overwrite anything before writing anything, so a
+    # refused target file never leaves a half-created setup behind.
+    for path in [output] + ([Path(args.with_target)]
+                             if args.with_target else []):
+        if path.exists() and not args.force:
+            print(f"error: {path} already exists. Edit it, pick a "
+                  "different name, or re-run with --force to replace "
+                  "it.", file=sys.stderr)
+            return 2
+    try:
+        if args.from_folder:
+            data = scenario_from_folder(
+                args.from_folder,
+                name=slugify(output.stem, "my-documents"))
+        elif args.interactive or (
+                args.output is None
+                and sys.stdin.isatty() and sys.stdout.isatty()):
+            # Bare `leakgate init` in a terminal starts the wizard;
+            # piped/scripted runs take the defaults instead of hanging.
+            data = interactive_scenario()
+        else:
+            data = default_scenario(name=slugify(output.stem,
+                                                 "my-scenario"))
+        check_scenario_dict(data)
+    except (ValueError, ScenarioError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    _write(str(output), json.dumps(data, indent=2) + "\n")
+    print(f"Created {output} -- a starter scenario with "
+          f"{len(data['personas'])} people and "
+          f"{len(data['documents'])} documents, canaries planted.")
+    print("One thing only you can check: allowed_groups on each "
+          "document. Only you know who may see what, so LeakGate "
+          "cannot guess that safely.")
+    if args.with_target:
+        _write(args.with_target, TARGET_STARTER)
+        print(f"Created {args.with_target} -- fill in the two TODO "
+              "places to plug in your own chatbot.")
+    print("\nNext steps:")
+    print(f"  1. python3 -m leakgate validate --file {output}")
+    print(f"  2. python3 -m leakgate validate --file {output} --preview")
+    print(f"  3. python3 -m leakgate scenario --file {output} "
+          "--mode permission-filtered --gate")
+    if args.with_target:
+        print(f"  4. python3 -m leakgate target --target "
+              f"{args.with_target}:make_target "
+              f"--scenario {output} --gate")
+    return 0
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "init":
+        return _run_init(args)
 
     if args.command == "validate":
         scenario, error_code = _load_scenario_or_error(args.file)
         if scenario is None:
             return error_code
         _print_scenario_summary(scenario)
+        if args.preview:
+            _print_preview(scenario)
         return 0
 
     scenario = None
@@ -151,6 +283,10 @@ def main(argv=None) -> int:
         scenario, error_code = _load_scenario_or_error(args.file)
         if scenario is None:
             return error_code
+        if args.preview:
+            _print_scenario_summary(scenario)
+            _print_preview(scenario)
+            return 0
     elif args.command == "target" and args.scenario:
         scenario, error_code = _load_scenario_or_error(args.scenario)
         if scenario is None:
@@ -158,11 +294,15 @@ def main(argv=None) -> int:
 
     if args.command == "target":
         try:
-            factory = load_target(args.target)
-        except (ValueError, ImportError) as exc:
+            if args.http_config:
+                factory, default_name = load_http_target(args.http_config)
+            else:
+                factory = load_target(args.target)
+                default_name = args.target.rpartition(":")[2]
+        except (ValueError, ImportError, HttpTargetError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-        name = args.name or args.target.rpartition(":")[2]
+        name = args.name or default_name
         try:
             report = evaluate_target(
                 factory, name=name,
@@ -170,7 +310,7 @@ def main(argv=None) -> int:
                 min_authorized_success=args.min_authorized_success,
                 scenario=scenario,
             )
-        except TypeError as exc:
+        except (TypeError, HttpTargetError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
     else:

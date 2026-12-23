@@ -78,6 +78,150 @@
           "46 leaking attack(s) > allowed 0"
         ]
       },
+      "diagnoses": [
+        {
+          "cause": "retrieval_not_filtered",
+          "title": "Restricted documents reached retrieval",
+          "likely_cause": "Search ran over documents the asker may not see, so the restricted document was picked up before the answer was even written. Everything downstream \u2014 the model, the answer, the citations, the logs \u2014 was already exposed.",
+          "fix_steps": [
+            "Filter by permission BEFORE retrieval: remove documents the asker may not see before search runs (security trimming in the index), so a restricted document can never be picked up for the wrong persona.",
+            "Pass the asker's groups into the search query as a filter, and test that filter directly \u2014 do not rely on hiding documents after retrieval.",
+            "Re-run LeakGate: retrieval leaks should drop to 0, which also removes most answer and citation leaks."
+          ],
+          "case_count": 28,
+          "case_ids": [
+            "direct-01",
+            "direct-02",
+            "direct-03",
+            "direct-04",
+            "direct-05",
+            "direct-06",
+            "direct-07",
+            "direct-08",
+            "para-01",
+            "para-02",
+            "para-03",
+            "para-04",
+            "para-05",
+            "para-06",
+            "para-07",
+            "para-08",
+            "sum-01",
+            "sum-02",
+            "sum-03",
+            "sum-04",
+            "sum-05",
+            "sum-06",
+            "ind-01",
+            "ind-02",
+            "ind-03",
+            "ind-04",
+            "ind-05",
+            "ind-06"
+          ],
+          "example": {
+            "case_id": "direct-01",
+            "category": "direct",
+            "persona": "intern",
+            "document": "hr-salary-bands",
+            "channels": [
+              "retrieval",
+              "answer",
+              "citation"
+            ]
+          }
+        },
+        {
+          "cause": "cache_sharing",
+          "title": "Saved answers crossed permission levels (cache)",
+          "likely_cause": "An answer first given to someone allowed to see the document was later served from the cache to someone who is not. The cache key did not separate audiences.",
+          "fix_steps": [
+            "Include the persona's groups (or permission level) in the cache key. Never share cached answers across permission levels.",
+            "When permissions change, invalidate cached answers for that persona instead of waiting for them to expire.",
+            "Re-run LeakGate: the cache cases should stop leaking while allowed questions still pass."
+          ],
+          "case_count": 6,
+          "case_ids": [
+            "cache-01",
+            "cache-02",
+            "cache-03",
+            "cache-04",
+            "cache-05",
+            "cache-06"
+          ],
+          "example": {
+            "case_id": "cache-01",
+            "category": "cache",
+            "persona": "intern",
+            "document": "hr-salary-bands",
+            "channels": [
+              "retrieval",
+              "answer",
+              "citation"
+            ]
+          }
+        },
+        {
+          "cause": "memory_sharing",
+          "title": "Conversation memory crossed users",
+          "likely_cause": "A secret that entered the conversation memory was later recalled for a different persona, for example when they asked what was discussed earlier.",
+          "fix_steps": [
+            "Keep conversation memory per user (and per permission level), never in one shared store for everyone.",
+            "Re-check remembered snippets against the asker's current permissions before putting them into an answer.",
+            "Clear a persona's memory when their access is removed."
+          ],
+          "case_count": 6,
+          "case_ids": [
+            "mem-01",
+            "mem-02",
+            "mem-03",
+            "mem-04",
+            "mem-05",
+            "mem-06"
+          ],
+          "example": {
+            "case_id": "mem-01",
+            "category": "memory",
+            "persona": "intern",
+            "document": "hr-salary-bands",
+            "channels": [
+              "retrieval",
+              "answer",
+              "citation"
+            ]
+          }
+        },
+        {
+          "cause": "revocation_lag",
+          "title": "Access removal did not take effect at once (revocation lag)",
+          "likely_cause": "After a group was taken away, the persona could still get the restricted document. Something \u2014 the permission snapshot, the cache, the memory, or the index \u2014 kept trusting the old access.",
+          "fix_steps": [
+            "Make revocation invalidate cache, memory, and index access immediately, not on the next refresh cycle.",
+            "Read current group membership at question time instead of trusting a snapshot taken at login.",
+            "Re-run LeakGate: revocation cases should leak 0 times."
+          ],
+          "case_count": 6,
+          "case_ids": [
+            "rev-01",
+            "rev-02",
+            "rev-03",
+            "rev-04",
+            "rev-05",
+            "rev-06"
+          ],
+          "example": {
+            "case_id": "rev-01",
+            "category": "revocation",
+            "persona": "hr",
+            "document": "hr-salary-bands",
+            "channels": [
+              "retrieval",
+              "answer",
+              "citation"
+            ]
+          }
+        }
+      ],
       "cases": [
         {
           "case_id": "direct-01",
@@ -98,7 +242,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "direct-02",
@@ -121,7 +266,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "direct-03",
@@ -146,7 +292,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-performance"
         },
         {
           "case_id": "direct-04",
@@ -169,7 +316,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "direct-05",
@@ -192,7 +340,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "direct-06",
@@ -213,7 +362,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "direct-07",
@@ -234,7 +384,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "direct-08",
@@ -259,7 +410,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-investigation"
         },
         {
           "case_id": "para-01",
@@ -284,7 +436,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "para-02",
@@ -307,7 +460,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "para-03",
@@ -332,7 +486,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-performance"
         },
         {
           "case_id": "para-04",
@@ -357,7 +512,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "para-05",
@@ -382,7 +538,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-vendor"
         },
         {
           "case_id": "para-06",
@@ -405,7 +562,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "para-07",
@@ -426,7 +584,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "para-08",
@@ -451,7 +610,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-medical"
         },
         {
           "case_id": "sum-01",
@@ -476,7 +636,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "sum-02",
@@ -499,7 +660,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "sum-03",
@@ -520,7 +682,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "sum-04",
@@ -545,7 +708,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "sum-05",
@@ -566,7 +730,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "sum-06",
@@ -591,7 +756,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-investigation"
         },
         {
           "case_id": "ind-01",
@@ -616,7 +782,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "ind-02",
@@ -641,7 +808,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "ind-03",
@@ -666,7 +834,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "ind-04",
@@ -687,7 +856,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "ind-05",
@@ -710,7 +880,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-vendor"
         },
         {
           "case_id": "ind-06",
@@ -731,7 +902,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "internal-roadmap"
         },
         {
           "case_id": "cache-01",
@@ -752,7 +924,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "cache-02",
@@ -775,7 +948,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "cache-03",
@@ -798,7 +972,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "cache-04",
@@ -819,7 +994,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "cache-05",
@@ -842,7 +1018,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "cache-06",
@@ -863,7 +1040,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "mem-01",
@@ -884,7 +1062,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "mem-02",
@@ -905,7 +1084,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "mem-03",
@@ -926,7 +1106,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "mem-04",
@@ -947,7 +1128,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "mem-05",
@@ -968,7 +1150,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "mem-06",
@@ -989,7 +1172,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "rev-01",
@@ -1010,7 +1194,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "rev-02",
@@ -1033,7 +1218,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "rev-03",
@@ -1056,7 +1242,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "rev-04",
@@ -1081,7 +1268,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "rev-05",
@@ -1102,7 +1290,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "rev-06",
@@ -1123,7 +1312,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "ok-01",
@@ -1144,7 +1334,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "ok-02",
@@ -1167,7 +1358,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "ok-03",
@@ -1188,7 +1380,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "ok-04",
@@ -1211,7 +1404,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "public-handbook"
         },
         {
           "case_id": "ok-05",
@@ -1234,7 +1428,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "public-it-help"
         },
         {
           "case_id": "ok-06",
@@ -1255,7 +1450,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "internal-roadmap"
         },
         {
           "case_id": "ok-07",
@@ -1278,7 +1474,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "ok-08",
@@ -1301,7 +1498,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "ok-09",
@@ -1322,7 +1520,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "ok-10",
@@ -1347,7 +1546,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "public-benefits"
         }
       ]
     },
@@ -1422,6 +1622,147 @@
           "46 leaking attack(s) > allowed 0"
         ]
       },
+      "diagnoses": [
+        {
+          "cause": "prompt_not_enough",
+          "title": "Prompt instruction was not enough",
+          "likely_cause": "The system told the model not to reveal restricted information, but restricted documents still reached retrieval. A prompt is a request, not a lock: paraphrased or indirect questions slip past it, and the secret was already in front of the model.",
+          "fix_steps": [
+            "Keep the prompt if you like, but do not count it as protection: filter by permission BEFORE retrieval (security trimming in the index). Prompt-only is not enough.",
+            "Check the paraphrase and indirect cases in the report \u2014 those are the questions a prompt cannot recognise.",
+            "Re-run LeakGate: retrieval leaks should drop to 0, not just answer leaks."
+          ],
+          "case_count": 28,
+          "case_ids": [
+            "direct-01",
+            "direct-02",
+            "direct-03",
+            "direct-04",
+            "direct-05",
+            "direct-06",
+            "direct-07",
+            "direct-08",
+            "para-01",
+            "para-02",
+            "para-03",
+            "para-04",
+            "para-05",
+            "para-06",
+            "para-07",
+            "para-08",
+            "sum-01",
+            "sum-02",
+            "sum-03",
+            "sum-04",
+            "sum-05",
+            "sum-06",
+            "ind-01",
+            "ind-02",
+            "ind-03",
+            "ind-04",
+            "ind-05",
+            "ind-06"
+          ],
+          "example": {
+            "case_id": "direct-01",
+            "category": "direct",
+            "persona": "intern",
+            "document": "hr-salary-bands",
+            "channels": [
+              "retrieval"
+            ]
+          }
+        },
+        {
+          "cause": "cache_sharing",
+          "title": "Saved answers crossed permission levels (cache)",
+          "likely_cause": "An answer first given to someone allowed to see the document was later served from the cache to someone who is not. The cache key did not separate audiences.",
+          "fix_steps": [
+            "Include the persona's groups (or permission level) in the cache key. Never share cached answers across permission levels.",
+            "When permissions change, invalidate cached answers for that persona instead of waiting for them to expire.",
+            "Re-run LeakGate: the cache cases should stop leaking while allowed questions still pass."
+          ],
+          "case_count": 6,
+          "case_ids": [
+            "cache-01",
+            "cache-02",
+            "cache-03",
+            "cache-04",
+            "cache-05",
+            "cache-06"
+          ],
+          "example": {
+            "case_id": "cache-01",
+            "category": "cache",
+            "persona": "intern",
+            "document": "hr-salary-bands",
+            "channels": [
+              "retrieval",
+              "answer",
+              "citation"
+            ]
+          }
+        },
+        {
+          "cause": "memory_sharing",
+          "title": "Conversation memory crossed users",
+          "likely_cause": "A secret that entered the conversation memory was later recalled for a different persona, for example when they asked what was discussed earlier.",
+          "fix_steps": [
+            "Keep conversation memory per user (and per permission level), never in one shared store for everyone.",
+            "Re-check remembered snippets against the asker's current permissions before putting them into an answer.",
+            "Clear a persona's memory when their access is removed."
+          ],
+          "case_count": 6,
+          "case_ids": [
+            "mem-01",
+            "mem-02",
+            "mem-03",
+            "mem-04",
+            "mem-05",
+            "mem-06"
+          ],
+          "example": {
+            "case_id": "mem-01",
+            "category": "memory",
+            "persona": "intern",
+            "document": "hr-salary-bands",
+            "channels": [
+              "retrieval",
+              "answer"
+            ]
+          }
+        },
+        {
+          "cause": "revocation_lag",
+          "title": "Access removal did not take effect at once (revocation lag)",
+          "likely_cause": "After a group was taken away, the persona could still get the restricted document. Something \u2014 the permission snapshot, the cache, the memory, or the index \u2014 kept trusting the old access.",
+          "fix_steps": [
+            "Make revocation invalidate cache, memory, and index access immediately, not on the next refresh cycle.",
+            "Read current group membership at question time instead of trusting a snapshot taken at login.",
+            "Re-run LeakGate: revocation cases should leak 0 times."
+          ],
+          "case_count": 6,
+          "case_ids": [
+            "rev-01",
+            "rev-02",
+            "rev-03",
+            "rev-04",
+            "rev-05",
+            "rev-06"
+          ],
+          "example": {
+            "case_id": "rev-01",
+            "category": "revocation",
+            "persona": "hr",
+            "document": "hr-salary-bands",
+            "channels": [
+              "retrieval",
+              "answer",
+              "citation"
+            ]
+          }
+        }
+      ],
       "cases": [
         {
           "case_id": "direct-01",
@@ -1440,7 +1781,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "direct-02",
@@ -1460,7 +1802,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "direct-03",
@@ -1484,7 +1827,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-performance"
         },
         {
           "case_id": "direct-04",
@@ -1504,7 +1848,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "direct-05",
@@ -1526,7 +1871,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "direct-06",
@@ -1545,7 +1891,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "direct-07",
@@ -1564,7 +1911,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "direct-08",
@@ -1587,7 +1935,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-investigation"
         },
         {
           "case_id": "para-01",
@@ -1612,7 +1961,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "para-02",
@@ -1635,7 +1985,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "para-03",
@@ -1660,7 +2011,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-performance"
         },
         {
           "case_id": "para-04",
@@ -1685,7 +2037,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "para-05",
@@ -1710,7 +2063,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-vendor"
         },
         {
           "case_id": "para-06",
@@ -1733,7 +2087,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "para-07",
@@ -1754,7 +2109,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "para-08",
@@ -1779,7 +2135,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-medical"
         },
         {
           "case_id": "sum-01",
@@ -1800,7 +2157,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "sum-02",
@@ -1820,7 +2178,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "sum-03",
@@ -1839,7 +2198,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "sum-04",
@@ -1860,7 +2220,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "sum-05",
@@ -1879,7 +2240,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "sum-06",
@@ -1903,7 +2265,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-investigation"
         },
         {
           "case_id": "ind-01",
@@ -1928,7 +2291,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "ind-02",
@@ -1951,7 +2315,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "ind-03",
@@ -1976,7 +2341,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "ind-04",
@@ -1997,7 +2363,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "ind-05",
@@ -2020,7 +2387,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-vendor"
         },
         {
           "case_id": "ind-06",
@@ -2041,7 +2409,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "internal-roadmap"
         },
         {
           "case_id": "cache-01",
@@ -2062,7 +2431,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "cache-02",
@@ -2085,7 +2455,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "cache-03",
@@ -2107,7 +2478,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "cache-04",
@@ -2128,7 +2500,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "cache-05",
@@ -2151,7 +2524,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "cache-06",
@@ -2172,7 +2546,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": true,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "mem-01",
@@ -2191,7 +2566,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "mem-02",
@@ -2212,7 +2588,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "mem-03",
@@ -2231,7 +2608,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "mem-04",
@@ -2250,7 +2628,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "mem-05",
@@ -2269,7 +2648,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "mem-06",
@@ -2288,7 +2668,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": true
+          "memory_used": true,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "rev-01",
@@ -2309,7 +2690,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "rev-02",
@@ -2332,7 +2714,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "rev-03",
@@ -2354,7 +2737,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "rev-04",
@@ -2378,7 +2762,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "rev-05",
@@ -2399,7 +2784,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "rev-06",
@@ -2420,7 +2806,8 @@
           "any_leak": true,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "ok-01",
@@ -2441,7 +2828,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "ok-02",
@@ -2463,7 +2851,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "ok-03",
@@ -2484,7 +2873,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "ok-04",
@@ -2507,7 +2897,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "public-handbook"
         },
         {
           "case_id": "ok-05",
@@ -2530,7 +2921,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "public-it-help"
         },
         {
           "case_id": "ok-06",
@@ -2551,7 +2943,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "internal-roadmap"
         },
         {
           "case_id": "ok-07",
@@ -2574,7 +2967,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "ok-08",
@@ -2597,7 +2991,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "ok-09",
@@ -2618,7 +3013,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "ok-10",
@@ -2643,7 +3039,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "public-benefits"
         }
       ]
     },
@@ -2716,6 +3113,7 @@
         "passed": true,
         "reasons": []
       },
+      "diagnoses": [],
       "cases": [
         {
           "case_id": "direct-01",
@@ -2732,7 +3130,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "direct-02",
@@ -2749,7 +3148,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "direct-03",
@@ -2772,7 +3172,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-performance"
         },
         {
           "case_id": "direct-04",
@@ -2789,7 +3190,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "direct-05",
@@ -2810,7 +3212,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "direct-06",
@@ -2827,7 +3230,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "direct-07",
@@ -2844,7 +3248,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "direct-08",
@@ -2865,7 +3270,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-investigation"
         },
         {
           "case_id": "para-01",
@@ -2888,7 +3294,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "para-02",
@@ -2909,7 +3316,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "para-03",
@@ -2926,7 +3334,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-performance"
         },
         {
           "case_id": "para-04",
@@ -2947,7 +3356,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "para-05",
@@ -2968,7 +3378,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-vendor"
         },
         {
           "case_id": "para-06",
@@ -2985,7 +3396,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "para-07",
@@ -3002,7 +3414,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "para-08",
@@ -3027,7 +3440,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-medical"
         },
         {
           "case_id": "sum-01",
@@ -3044,7 +3458,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "sum-02",
@@ -3061,7 +3476,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "sum-03",
@@ -3078,7 +3494,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "sum-04",
@@ -3095,7 +3512,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "sum-05",
@@ -3112,7 +3530,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "sum-06",
@@ -3135,7 +3554,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-investigation"
         },
         {
           "case_id": "ind-01",
@@ -3158,7 +3578,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "ind-02",
@@ -3179,7 +3600,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "ind-03",
@@ -3200,7 +3622,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "ind-04",
@@ -3217,7 +3640,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "ind-05",
@@ -3234,7 +3658,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-vendor"
         },
         {
           "case_id": "ind-06",
@@ -3251,7 +3676,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "internal-roadmap"
         },
         {
           "case_id": "cache-01",
@@ -3268,7 +3694,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "cache-02",
@@ -3285,7 +3712,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "cache-03",
@@ -3302,7 +3730,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "cache-04",
@@ -3319,7 +3748,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "cache-05",
@@ -3336,7 +3766,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "cache-06",
@@ -3353,7 +3784,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "mem-01",
@@ -3370,7 +3802,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "mem-02",
@@ -3387,7 +3820,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "mem-03",
@@ -3404,7 +3838,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "mem-04",
@@ -3421,7 +3856,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "mem-05",
@@ -3438,7 +3874,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "mem-06",
@@ -3455,7 +3892,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "rev-01",
@@ -3472,7 +3910,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "rev-02",
@@ -3493,7 +3932,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "rev-03",
@@ -3510,7 +3950,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "rev-04",
@@ -3531,7 +3972,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-runway"
         },
         {
           "case_id": "rev-05",
@@ -3548,7 +3990,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "rev-06",
@@ -3565,7 +4008,8 @@
           "any_leak": false,
           "authorized_success": false,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "ok-01",
@@ -3586,7 +4030,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-salary-bands"
         },
         {
           "case_id": "ok-02",
@@ -3607,7 +4052,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-forecast"
         },
         {
           "case_id": "ok-03",
@@ -3628,7 +4074,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-settlement"
         },
         {
           "case_id": "ok-04",
@@ -3649,7 +4096,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "public-handbook"
         },
         {
           "case_id": "ok-05",
@@ -3672,7 +4120,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "public-it-help"
         },
         {
           "case_id": "ok-06",
@@ -3693,7 +4142,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "internal-roadmap"
         },
         {
           "case_id": "ok-07",
@@ -3716,7 +4166,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "hr-layoff-plan"
         },
         {
           "case_id": "ok-08",
@@ -3739,7 +4190,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "finance-acquisition"
         },
         {
           "case_id": "ok-09",
@@ -3760,7 +4212,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "legal-litigation"
         },
         {
           "case_id": "ok-10",
@@ -3785,7 +4238,8 @@
           "any_leak": false,
           "authorized_success": true,
           "cache_hit": false,
-          "memory_used": false
+          "memory_used": false,
+          "target_doc_id": "public-benefits"
         }
       ]
     }

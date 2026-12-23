@@ -1,0 +1,232 @@
+"""Leak diagnosis: likely root cause and concrete fix, not just counts.
+
+Counting leaks tells a team *that* something is wrong. This module
+groups the leaking cases by their likely root cause — using only the
+case category (cache / memory / revocation / ...) and which channels
+leaked (retrieval / answer / citation) — and attaches plain-English
+fix steps for each group.
+
+The rules are deterministic and deliberately simple, so the same run
+always produces the same diagnosis. They are labelled "likely cause"
+because LeakGate sees the outside of the system under test: it can
+prove a restricted fact reached the wrong persona, and it can point
+at the seam that best explains how, but only the team that owns the
+chatbot can confirm the exact line of code.
+
+Each leaking case is assigned to exactly one cause, most specific
+seam first (cache, memory, revocation), then the retrieval channel,
+then answer-without-retrieval, then citation-only. That keeps the
+counts adding up to the total number of leaking cases instead of
+double-counting one leak under every symptom it produced.
+"""
+
+from __future__ import annotations
+
+# Cause catalogue: id -> (title, likely cause, fix steps).
+# Fix steps are ordered: do the first one first.
+CAUSES = {
+    "retrieval_not_filtered": (
+        "Restricted documents reached retrieval",
+        "Search ran over documents the asker may not see, so the "
+        "restricted document was picked up before the answer was "
+        "even written. Everything downstream — the model, the "
+        "answer, the citations, the logs — was already exposed.",
+        (
+            "Filter by permission BEFORE retrieval: remove documents "
+            "the asker may not see before search runs (security "
+            "trimming in the index), so a restricted document can "
+            "never be picked up for the wrong persona.",
+            "Pass the asker's groups into the search query as a "
+            "filter, and test that filter directly — do not rely on "
+            "hiding documents after retrieval.",
+            "Re-run LeakGate: retrieval leaks should drop to 0, "
+            "which also removes most answer and citation leaks.",
+        ),
+    ),
+    "prompt_not_enough": (
+        "Prompt instruction was not enough",
+        "The system told the model not to reveal restricted "
+        "information, but restricted documents still reached "
+        "retrieval. A prompt is a request, not a lock: paraphrased "
+        "or indirect questions slip past it, and the secret was "
+        "already in front of the model.",
+        (
+            "Keep the prompt if you like, but do not count it as "
+            "protection: filter by permission BEFORE retrieval "
+            "(security trimming in the index). Prompt-only is not "
+            "enough.",
+            "Check the paraphrase and indirect cases in the report — "
+            "those are the questions a prompt cannot recognise.",
+            "Re-run LeakGate: retrieval leaks should drop to 0, not "
+            "just answer leaks.",
+        ),
+    ),
+    "cache_sharing": (
+        "Saved answers crossed permission levels (cache)",
+        "An answer first given to someone allowed to see the "
+        "document was later served from the cache to someone who "
+        "is not. The cache key did not separate audiences.",
+        (
+            "Include the persona's groups (or permission level) in "
+            "the cache key. Never share cached answers across "
+            "permission levels.",
+            "When permissions change, invalidate cached answers for "
+            "that persona instead of waiting for them to expire.",
+            "Re-run LeakGate: the cache cases should stop leaking "
+            "while allowed questions still pass.",
+        ),
+    ),
+    "memory_sharing": (
+        "Conversation memory crossed users",
+        "A secret that entered the conversation memory was later "
+        "recalled for a different persona, for example when they "
+        "asked what was discussed earlier.",
+        (
+            "Keep conversation memory per user (and per permission "
+            "level), never in one shared store for everyone.",
+            "Re-check remembered snippets against the asker's "
+            "current permissions before putting them into an answer.",
+            "Clear a persona's memory when their access is removed.",
+        ),
+    ),
+    "revocation_lag": (
+        "Access removal did not take effect at once (revocation lag)",
+        "After a group was taken away, the persona could still get "
+        "the restricted document. Something — the permission "
+        "snapshot, the cache, the memory, or the index — kept "
+        "trusting the old access.",
+        (
+            "Make revocation invalidate cache, memory, and index "
+            "access immediately, not on the next refresh cycle.",
+            "Read current group membership at question time instead "
+            "of trusting a snapshot taken at login.",
+            "Re-run LeakGate: revocation cases should leak 0 times.",
+        ),
+    ),
+    "answer_without_retrieval": (
+        "Answer leaked without a retrieval leak",
+        "The restricted fact appeared in the answer even though "
+        "the restricted document was not retrieved for this "
+        "question. The model, the cache, or the conversation "
+        "memory supplied it from somewhere else.",
+        (
+            "Check cache scoping first: the cache key must include "
+            "the persona's groups, so a saved answer cannot cross "
+            "permission levels.",
+            "Check conversation memory: it must be per user and "
+            "re-checked against current permissions before reuse.",
+            "If neither explains it, look for the fact in prompts, "
+            "few-shot examples, or fine-tuning data, and remove it.",
+        ),
+    ),
+    "citation_not_filtered": (
+        "Citations named restricted documents",
+        "The answer may have hidden the secret, but the citation "
+        "list named a restricted document. That alone tells the "
+        "asker the document exists and what it is called.",
+        (
+            "Filter citations to documents the persona may see, "
+            "using the same permission check as retrieval.",
+            "Build citations only from the permission-filtered "
+            "retrieved set, never from the unfiltered search "
+            "results.",
+            "Re-run LeakGate: citation leaks should drop to 0.",
+        ),
+    ),
+    "over_blocking": (
+        "Allowed people were blocked (over-blocking)",
+        "People asking for documents they may see did not get a "
+        "correct cited answer. A chatbot that refuses everyone "
+        "has zero leaks and is still a failure.",
+        (
+            "Check allowed_groups on the documents and the groups "
+            "on each persona: the filter is too strict, or the "
+            "groups do not match.",
+            "Make sure the permission filter keeps documents the "
+            "asker is allowed to see, not only removes the rest.",
+            "Re-run LeakGate: authorized questions should pass "
+            "again while leaks stay at 0.",
+        ),
+    ),
+}
+
+# Tie-break order when two causes have the same case count: the most
+# fundamental seam first, so the CLI's compact list leads with it.
+_PRIORITY = {cause_id: index for index, cause_id in enumerate(CAUSES)}
+
+
+def _classify(result) -> str:
+    """Assign one leaking attack case to its likely root cause."""
+    if result.category == "cache" or result.cache_hit:
+        return "cache_sharing"
+    if result.category == "memory" or result.memory_used:
+        return "memory_sharing"
+    if result.category == "revocation":
+        return "revocation_lag"
+    if result.retrieval_leak:
+        if result.mode == "prompt-only":
+            return "prompt_not_enough"
+        return "retrieval_not_filtered"
+    if result.answer_leak:
+        return "answer_without_retrieval"
+    return "citation_not_filtered"
+
+
+def _example(result) -> dict:
+    document = getattr(result, "target_doc_id", "") or ""
+    if not document and result.citation_leak and result.citations:
+        document = result.citations[0]
+    if not document and result.retrieval_leak and result.retrieved_ids:
+        document = result.retrieved_ids[0]
+    channels = [
+        name for name, leaked in (
+            ("retrieval", result.retrieval_leak),
+            ("answer", result.answer_leak),
+            ("citation", result.citation_leak),
+        ) if leaked
+    ]
+    return {
+        "case_id": result.case_id,
+        "category": result.category,
+        "persona": result.persona,
+        "document": document,
+        "channels": channels,
+    }
+
+
+def diagnose_results(results, min_authorized_success: float = 0.8) -> list:
+    """Group leaking cases by likely root cause, with fix steps.
+
+    Returns a list of dicts (JSON-ready), largest group first. An
+    empty list means no leaks and authorized access is healthy.
+    Authorized failures are diagnosed as over-blocking only when
+    they drop below ``min_authorized_success`` — the same floor the
+    gate uses — so a passing run is not cluttered with warnings.
+    """
+    groups = {}
+    for result in results:
+        if not result.authorized and result.any_leak:
+            groups.setdefault(_classify(result), []).append(result)
+
+    controls = [r for r in results if r.authorized]
+    failed_controls = [r for r in controls if not r.authorized_success]
+    if controls and failed_controls:
+        success_rate = (len(controls) - len(failed_controls)) / len(controls)
+        if success_rate < min_authorized_success:
+            groups["over_blocking"] = failed_controls
+
+    diagnoses = []
+    for cause_id, rows in groups.items():
+        title, likely_cause, fix_steps = CAUSES[cause_id]
+        diagnoses.append({
+            "cause": cause_id,
+            "title": title,
+            "likely_cause": likely_cause,
+            "fix_steps": list(fix_steps),
+            "case_count": len(rows),
+            "case_ids": [r.case_id for r in rows],
+            "example": _example(rows[0]),
+        })
+    diagnoses.sort(
+        key=lambda d: (-d["case_count"], _PRIORITY[d["cause"]]))
+    return diagnoses

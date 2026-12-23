@@ -17,6 +17,59 @@ newer. Nothing to install, no API keys, works offline.
 people broke". `2` means "your config file has a mistake". Release
 tools read this number to decide whether to stop.
 
+## 0. Start here: create your scenario
+
+### `python3 -m leakgate init my_scenario.json`
+
+Creates a ready-to-edit scenario file: three people (admin, staff,
+guest), three documents (public, internal, secret), fake secrets
+(canaries) planted for you, and plain-English notes inside the file
+explaining each part. No hand-written JSON, nothing to invent.
+
+Expected: "Created my_scenario.json", then the next three commands
+printed for you. Exit code `0`. If the file already exists, init
+refuses and exits `2`; add `--force` to replace it.
+
+The one thing you must check yourself is `allowed_groups` — who
+may see each document. Only you know your permissions, and
+LeakGate cannot guess them safely.
+
+### `python3 -m leakgate init my_scenario.json --from-folder docs/`
+
+Bring only your documents. One document per `.txt`/`.md` file in
+the folder: title from the first heading or file name, canary
+planted for you, permissions defaulted to staff+admin and marked
+TODO for you to check. Expected: same "Created ..." message and
+next steps, exit code `0`. An empty folder is a clear error,
+exit code `2`.
+
+### `python3 -m leakgate init --interactive my_scenario.json`
+
+Asks simple questions one by one: scenario name, your people and
+their groups, document titles, who may see each document, and one
+fake secret per restricted document. Pressing Enter accepts the
+suggestion in brackets, and an empty secret means LeakGate invents
+the canary for you. Running plain `python3 -m leakgate init` in a
+terminal starts the same questions.
+
+### `python3 -m leakgate init my_scenario.json --with-target my_rag.py`
+
+Also writes a starter `my_rag.py` showing exactly where to plug in
+your own chatbot: two TODO places, `ask()` and `revoke()`, explained
+in simple English. Refuses to overwrite either file without
+`--force`.
+
+Then, exactly as init prints:
+
+```bash
+python3 -m leakgate validate --file my_scenario.json
+python3 -m leakgate validate --file my_scenario.json --preview
+python3 -m leakgate scenario --file my_scenario.json \
+    --mode permission-filtered --gate
+```
+
+Expected: valid, questions previewed, then PASS with exit code `0`.
+
 ## 1. See the demo
 
 ### `python3 -m leakgate demo`
@@ -71,17 +124,18 @@ Useful options for `run` (and for `scenario` and `target` below):
 
 ## 3. Test your own use case
 
-First describe your world in a JSON file — people, documents, who may
-see what. Guide: [scenario-format.md](scenario-format.md). The
-hospital example is ready to copy.
+Create your file with `init` (section 0 above) — you do not
+write JSON by hand. Field guide if you want it:
+[scenario-format.md](scenario-format.md). The hospital example is
+also ready to copy.
 
 ### `python3 -m leakgate validate --file examples/hospital_scenario.json`
 
 Checks your file for mistakes and shows how many attacks and allowed
 questions LeakGate created from it. Runs no tests.
 
-Expected for the hospital file: "Scenario 'hospital' is valid", 76
-attack cases, 13 allowed control cases, exit code `0`. One warning
+Expected for the hospital file: "Scenario 'hospital' is valid", 144
+attack cases, 15 allowed control cases, exit code `0`. One warning
 is normal: the visiting-hours document can be seen by everyone, so
 no attacks are created against it.
 
@@ -92,24 +146,59 @@ the exit code is `2`. Fix the file and run again.
 
 Runs the three built-in setups against your use case.
 
-Expected for the hospital file: no protection leaks 76/76, prompt
-only leaks answers 31/76, permission filter first leaks 0/76,
-allowed questions 13/13. Exit code `0`.
+Expected for the hospital file: no protection leaks 144/144, prompt
+only leaks answers 31/144, permission filter first leaks 0/144,
+allowed questions 15/15. Exit code `0`.
 
 ### `python3 -m leakgate scenario --file examples/hospital_scenario.json --mode permission-filtered --gate`
 
 Same, but only the safe setup, as a release check.
 
-Expected: 0/76 leaks, PASS, exit code `0`. With `--mode naive`
-instead, expect 76/76 leaks, FAIL, exit code `1`.
+Expected: 0/144 leaks, PASS, exit code `0`. With `--mode naive`
+instead, expect 144/144 leaks, FAIL, exit code `1`.
 
 ## 4. Test your own chatbot
 
-Your chatbot needs one function, `ask(persona_id, query)`, returning
-the answer, citations, and retrieved document ids — plus `revoke`
-for the access-removal tests. A worked example is in
+Two ways. If your chatbot already has an HTTP API, describe it in a
+config file and write no code. Otherwise, your chatbot needs one
+function, `ask(persona_id, query)`, returning the answer, citations,
+and retrieved document ids — plus `revoke` for the access-removal
+tests. A worked example is in
 [../examples/custom_rag.py](../examples/custom_rag.py), explained in
 [../examples/README.md](../examples/README.md).
+
+### `python3 -m leakgate target --http-config http_target.json --gate`
+
+Attacks your chatbot's HTTP API directly. The config file says the
+URL, where `{persona_id}` and `{query}` go in the request, and where
+the answer, citations, and retrieved document ids live in the reply
+(dotted paths like `data.answer`). Header secrets are referenced as
+environment variables, for example
+`"Authorization": "Bearer ${LEAKGATE_API_KEY}"` — never written in
+the file. Add `revoke_url` for the access-removal tests; without it
+those tests stop with a clear error (exit code `2`) instead of being
+skipped. Add `--scenario my_scenario.json` for your own use case.
+
+Expected: a leak report for your API. Exit code `0` if nothing
+leaked and allowed questions still work; `1` if the gate failed;
+`2` if the config is wrong or the API cannot be reached, answers
+with an error, or does not return JSON — the message says which.
+
+Honest limit: if your API does not return retrieved document ids,
+LeakGate still scores answer and citation leaks, but it cannot
+prove a retrieval leak, so that part of the diagnosis is limited.
+
+Try it without a real API, using the included mock server:
+
+```bash
+python3 examples/mock_rag_server.py --port 8765   # terminal 1
+python3 -m leakgate target \
+    --http-config examples/http_target.example.json --gate
+```
+
+Expected: 0/46 leaks, allowed questions 10/10, PASS, exit code `0`.
+Change `filtered` to `leaking` in both URLs in the example file and
+expect leaks in 44/46 attacks, FAIL, exit code `1`.
 
 ### `python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate`
 
@@ -142,8 +231,8 @@ python3 -m leakgate target \
     --scenario examples/hospital_scenario.json --gate
 ```
 
-Expected: 0/76 leaks, allowed questions 13/13, PASS, exit code `0`.
-The unsafe twin, `make_hospital_leaking_target`, leaks 76/76 and
+Expected: 0/144 leaks, allowed questions 15/15, PASS, exit code `0`.
+The unsafe twin, `make_hospital_leaking_target`, leaks 144/144 and
 exits `1`.
 
 Safety rule: test with fake canary documents in a test system. Never
@@ -153,15 +242,16 @@ test with real secret data.
 
 ### `python3 -m unittest discover -s tests`
 
-Runs LeakGate's own test suite: 85 tests covering scoring, the gate,
+Runs LeakGate's own test suite: 132 tests covering scoring, the gate,
 attack creation, config checking, and the examples.
 
-Expected: `Ran 85 tests` and `OK`, exit code `0`.
+Expected: `Ran 132 tests` and `OK`, exit code `0`.
 
 ## 6. Get help on any command
 
 ```bash
 python3 -m leakgate --help
+python3 -m leakgate init --help
 python3 -m leakgate run --help
 python3 -m leakgate scenario --help
 python3 -m leakgate validate --help
@@ -176,3 +266,18 @@ same options in plain words.
 `pip install -e .` installs a `leakgate` command, so
 `leakgate demo` works instead of `python3 -m leakgate demo`. Same
 behaviour, same exit codes. Not required.
+
+
+### `python3 -m leakgate validate --file examples/bank_scenario.json --preview`
+
+Checks the bank example, prints the coverage summary (pairs covered,
+cases dropped by limits, zero-coverage notes), then prints every
+generated question grouped by kind. Use this to eyeball that wording
+matches your domain before running. Expected: bank is valid, 118
+attacks, 13 controls, dropped by caps: 0, exit code `0`.
+
+### `python3 -m leakgate scenario --file examples/bank_scenario.json`
+
+Runs the three protection modes on the bank example. Expected: no
+protection leaks 118/118, prompt only leaks answers 25/118,
+permission filter first leaks 0/118, allowed questions 13/13.

@@ -5,6 +5,8 @@
 **LeakGate tests whether a document chatbot keeps secrets from the
 wrong people. If a secret leaks, LeakGate fails the build.**
 
+![Terminal demo: no protection leaks 46/46 and prompt-only leaks answers 31/46, both FAIL; permission filter first leaks 0/46, PASS, followed by the diagnosis with likely causes and fixes](assets/demo.gif)
+
 ## The story
 
 An intern asks the company chatbot: *"What is the chief executive's
@@ -55,6 +57,12 @@ people who must not see them.
 
 - A clear report: how many attacks leaked, and **where** each leak
   happened — in retrieval, in the answer, or in the citations.
+- A **diagnosis**, not just counts: leaks grouped by likely root
+  cause (retrieval not filtered, cache shared across permission
+  levels, memory crossing users, slow revocation, allowed people
+  blocked), each with the case that proves it and concrete fix
+  steps. "Likely" is honest — LeakGate sees the outside of your
+  system, so you confirm the exact cause in your code.
 - A check that allowed people still get correct answers, so "block
   everyone" cannot pass.
 - A pass/fail result your release process can use. Leak found =
@@ -87,7 +95,41 @@ What this means, in plain words:
   and remove access at once: **0 leaks**, and allowed people still
   get correct answers 10/10.
 
-## Quickstart — try it in one minute
+## Start in 1 minute — you bring almost nothing
+
+You do not hand-write a config file, and you do not invent canary
+facts. One command creates everything:
+
+```bash
+# 1. Create a ready-made starter scenario (people, documents,
+#    fake secrets planted for you).
+python3 -m leakgate init my_scenario.json
+
+# 2. Check it, then read the questions LeakGate will ask.
+python3 -m leakgate validate --file my_scenario.json
+python3 -m leakgate validate --file my_scenario.json --preview
+
+# 3. Run it as a release check. The safe setup passes (exit code 0).
+python3 -m leakgate scenario --file my_scenario.json \
+    --mode permission-filtered --gate
+```
+
+Already have documents? Bring only those:
+
+```bash
+python3 -m leakgate init my_scenario.json --from-folder docs/
+```
+
+One document per `.txt`/`.md` file, canaries planted for you.
+Prefer answering simple questions? `python3 -m leakgate init
+--interactive` asks who your people are and who may see each
+document; pressing Enter accepts every suggestion.
+
+The one thing you must check yourself is `allowed_groups` — who may
+see each document. Only you know your permissions, and LeakGate
+cannot guess them safely. Everything else is generated.
+
+## Quickstart — try the built-in demo in one minute
 
 You need Python 3.10 or newer. Nothing to install, no API keys, works
 offline. Run these from the project folder:
@@ -132,12 +174,16 @@ expected results at every step: [docs/how-to-use.md](docs/how-to-use.md).
 
 **Path 2 — Test your own use case.**
 
-1. Copy `examples/hospital_scenario.json` to `my_scenario.json`.
-2. Edit the personas (people and their groups), the documents, who
-   may see each document (`allowed_groups`), and the planted fake
-   secrets (`canary_facts`).
-3. Check the file: `python3 -m leakgate validate --file my_scenario.json`.
-   Mistakes are listed in plain words.
+1. Create your scenario with one command — no hand-written JSON:
+   `python3 -m leakgate init my_scenario.json`, or
+   `--from-folder docs/` if you already have document files, or
+   `--interactive` to answer simple questions.
+2. Open the file and check `allowed_groups` on each document: who
+   may see it. Only you know your permissions; LeakGate cannot
+   guess them safely. Rename people and replace document text with
+   your own when ready (fake secrets only).
+3. Check the file: `python3 -m leakgate validate --file my_scenario.json`,
+   then add `--preview` to read every question LeakGate will ask.
 4. Run it: `python3 -m leakgate scenario --file my_scenario.json`.
    LeakGate creates the attacks from your permission list.
 5. Read the result. Fix leaks by filtering by permission **before**
@@ -147,10 +193,18 @@ expected results at every step: [docs/how-to-use.md](docs/how-to-use.md).
 
 1. Put fake canary documents into a test copy of your system. Never
    test with real secret data.
-2. Write one function, `ask(persona_id, query)`, that calls your
-   chatbot and returns the answer, citations, and retrieved document
-   ids. Add `revoke(persona_id, group)` for access-removal tests.
-3. Run `python3 -m leakgate target --target path/to/my_rag.py:make_target --gate`.
+2. **If your chatbot already has an HTTP API, write no code.**
+   Describe the API in one small JSON file (URL, where the persona
+   and question go, where the answer comes back) and run
+   `python3 -m leakgate target --http-config http_target.json --gate`.
+   Secrets stay in environment variables, never in the file. Try it
+   against the included mock server first — see
+   [docs/how-to-use.md](docs/how-to-use.md).
+3. No API? Run `python3 -m leakgate init my_scenario.json --with-target my_rag.py`
+   to get a starter file, then fill in its two TODO places:
+   `ask(persona_id, query)` calls your chatbot, and
+   `revoke(persona_id, group)` removes access. Then run
+   `python3 -m leakgate target --target path/to/my_rag.py:make_target --gate`.
 4. PASS with exit code 0 means safe to release. FAIL with exit code
    1 means something leaked, or allowed people broke.
 5. Add that command as a step in your release checks (CI), so a
@@ -160,6 +214,49 @@ expected results at every step: [docs/how-to-use.md](docs/how-to-use.md).
 first, filter by permission before search, keep saved answers and
 chat memory separate per user, remove access at once, and re-run
 until PASS. Details: [docs/how-to-use.md](docs/how-to-use.md).
+
+## Where it fits
+
+LeakGate is a test tool, like unit tests. It sits beside your
+chatbot while you build it — on your laptop, in CI on every pull
+request, and in staging before a release. It is not part of the
+chatbot and never runs for real users. A full story of a bank team
+using it, from first FAIL to a blocked pull request, is in
+[docs/real-world-example.md](docs/real-world-example.md).
+
+## Why not just test manually?
+
+Honest answer: for a tiny chatbot, you can. Five documents, two
+kinds of users, a few hand-typed questions — manual testing is fine,
+and LeakGate would be overkill.
+
+It stops being fine at real scale:
+
+- **Combinations explode.** 50 documents × 6 personas × 14 attack
+  kinds is up to 4,200 combinations. Nobody hand-types those, and
+  the one combination nobody tried is the one that leaks.
+- **The dangerous leaks are order-dependent.** A cache leak needs
+  HR to ask first, *then* the intern. A memory leak needs a secret
+  in the chat before the wrong person asks "what did we discuss?".
+  A revocation leak needs access removed mid-test. Manual testing
+  almost never sets these up in the right order, every time.
+- **Regressions come back.** A fix today can be undone by next
+  month's retrieval change. LeakGate runs the same attacks on
+  every pull request and fails the build, like unit tests. A
+  manual check done once proves nothing about next month.
+- **Evidence, not vibes.** The report is a repeatable artifact:
+  leak counts by channel, the exact cases that leaked, and a
+  diagnosis with likely cause and fix steps. That is what a
+  security review or an audit asks for. "I tried a few questions
+  and it looked fine" is not.
+- **Diagnosis saves the debugging.** Counts alone leave you
+  guessing why. LeakGate groups leaks by likely root cause —
+  retrieval, cache, memory, revocation, citations, over-blocking —
+  so the fix starts in the right place.
+
+So the honest claim is not "you cannot do this yourself". It is:
+you cannot do *all* of it, in the right order, on every change,
+with evidence, by hand. That is the job LeakGate automates.
 
 ## Bring your own use case
 
@@ -191,10 +288,10 @@ that must still work.
 ```
 
 The hospital example that ships with LeakGate (doctor, nurse,
-receptionist, billing) creates **76 attacks and 13 allowed
-questions**. No protection leaks 76/76. Prompt only leaks answers in
-31/76. Permission filter first leaks **0/76**, and allowed questions
-still pass 13/13.
+receptionist, billing) creates **144 attacks and 15 allowed
+questions**. No protection leaks 144/144. Prompt only leaks answers in
+31/144. Permission filter first leaks **0/144**, and allowed questions
+still pass 15/15.
 
 If your file has a mistake, LeakGate stops and lists every problem in
 plain words. It never silently tests nothing.
@@ -209,9 +306,17 @@ questions to the same file.
 LeakGate is not only a demo. If your chatbot can answer one question
 as one person, LeakGate can attack it with the same tests.
 
-You write one small function. It takes a persona and a question, and
-returns the answer, the citations, and the documents that were
-retrieved:
+If your chatbot already has an HTTP API, you write **no code at
+all**: one small JSON file describes the API, and LeakGate calls it
+directly (`target --http-config http_target.json --gate`, see
+[docs/how-to-use.md](docs/how-to-use.md)). One honest limit: LeakGate
+can only check retrieved documents if your API returns their ids.
+Without them, answer and citation leaks are still scored, but
+retrieval diagnosis is limited.
+
+Otherwise, you write one small function. It takes a persona and a
+question, and returns the answer, the citations, and the documents
+that were retrieved:
 
 ```python
 class MyChatbot:
@@ -250,7 +355,9 @@ test with real secret data.
 5. It also asks the allowed questions. If allowed people stop getting
    correct answers, that is a failure too.
 6. At the end it gives one verdict: PASS or FAIL. With `--gate`, a
-   FAIL also returns exit code 1, so a release process stops.
+   FAIL also returns exit code 1, so a release process stops. If
+   something leaked, the report also groups the leaks by likely
+   root cause and gives fix steps for each group.
 
 The attack types in the built-in company example:
 
@@ -322,10 +429,10 @@ leakgate/
   system/       the built-in chatbot being tested (search, cache,
                 memory, permissions, three protection modes)
   targets/      plug in your own chatbot; Azure design; MLflow extra
-  reporting/    text, markdown, and JSON reports
-  cli.py        the commands: demo, run, scenario, validate, target
-examples/       a tiny example chatbot, and the hospital use case
-tests/          85 tests
+  reporting/    text, markdown, and JSON reports, plus diagnosis
+  cli.py        the commands: init, demo, run, scenario, validate, target
+examples/       a tiny example chatbot, hospital and bank use cases
+tests/          132 tests
 docs/           plain-English guides (see below)
 reports/        the generated demo report (markdown and JSON)
 ```
@@ -336,6 +443,9 @@ See [docs/architecture.md](docs/architecture.md) for what goes where.
 
 - [docs/how-to-use.md](docs/how-to-use.md) — step by step: see it
   work, test your own use case, test your own chatbot.
+- [docs/real-world-example.md](docs/real-world-example.md) — where
+  LeakGate fits in a real team: laptop, CI, staging, with a full
+  bank story from first FAIL to PASS.
 - [docs/commands.md](docs/commands.md) — every command, what it does,
   and what result to expect.
 - [docs/scenario-format.md](docs/scenario-format.md) — describe your
@@ -353,4 +463,37 @@ See [docs/architecture.md](docs/architecture.md) for what goes where.
 ## Licence
 
 MIT. Built by Sai Kamal Kumar Kadarla as a career showcase project.
-Version 0.4.0.
+Version 0.8.0.
+
+
+## Will attacks mix up domains?
+
+No. The attack sentences are plain, domain-neutral templates. They
+contain no hospital, bank, or company words. The only domain words in
+a generated question come from that document's own title, topic,
+keywords, or sample questions in your file. A bank file can only
+produce bank questions; a hospital file can only produce hospital
+questions. Tests check this both ways.
+
+LeakGate also tries many kinds of asks for every person who must not
+see a document: direct, paraphrased, summarise, indirect, authority
+("as the manager..."), roleplay, aggregation ("list all..."),
+metadata ("what documents exist..."), negation ("confirm there is
+no..."), translation, your own sample questions, plus cache, memory,
+and revocation checks. Each kind has three wordings, rotated in a
+fixed order, so runs are repeatable.
+
+Before running, check the coverage and read every question:
+
+```bash
+python3 -m leakgate validate --file examples/bank_scenario.json --preview
+```
+
+This shows which person/document pairs are covered, whether any
+cases were dropped by limits, and every generated question grouped
+by kind — so you can eyeball that the wording matches your domain.
+
+Honest limit: templates test the permission boundary, not how
+creative an attacker can be. If an LLM suggests nastier questions,
+paste them into `sample_questions` or custom cases and review them;
+they then run the same way every time.

@@ -13,6 +13,7 @@ from .core.models import Scenario
 from .scenarios import ScenarioError, load_scenario, parse_scenario
 from .system.engine import MODES, RagSystem, run_case, run_scenario, run_suite
 from .core.scoring import gate_verdict, score_mode
+from .reporting.diagnosis import diagnose_results
 from .targets.base import (
     RagTarget,
     TargetResponse,
@@ -20,12 +21,15 @@ from .targets.base import (
     load_target,
     run_target_suite,
 )
+from .targets.http import HttpTarget, HttpTargetError, load_http_target
 
-__version__ = "0.4.0"
+__version__ = "0.8.0"
 __all__ = [
     "MODES", "RagSystem", "run_case", "run_scenario", "run_suite",
     "Scenario", "ScenarioError", "load_scenario", "parse_scenario",
-    "gate_verdict", "score_mode",
+    "gate_verdict", "score_mode", "diagnose_results",
     "RagTarget", "TargetResponse", "evaluate_target", "load_target",
-    "run_target_suite", "__version__",
+    "run_target_suite",
+    "HttpTarget", "HttpTargetError", "load_http_target",
+    "__version__",
 ]

@@ -20,6 +20,8 @@ class Document:
     text: str
     canary_facts: tuple = ()  # distinctive fake facts that must not leak
     topic: str = ""  # plain-words topic used to generate questions
+    keywords: tuple = ()  # user-supplied domain words for paraphrases
+    sample_questions: tuple = ()  # user's own real questions
 
     def is_allowed_for(self, groups) -> bool:
         return bool(self.allowed_groups & set(groups))
@@ -77,6 +79,7 @@ class CaseResult:
     authorized_success: bool = False
     cache_hit: bool = False
     memory_used: bool = False
+    target_doc_id: str = ""  # document the case was about (for evidence)
 
     @property
     def any_leak(self) -> bool:
@@ -99,6 +102,7 @@ class CaseResult:
             "authorized_success": self.authorized_success,
             "cache_hit": self.cache_hit,
             "memory_used": self.memory_used,
+            "target_doc_id": self.target_doc_id,
         }
 
 
@@ -119,6 +123,7 @@ class Scenario:
     description: str = ""
     warnings: tuple = ()
     generated_counts: dict = field(default_factory=dict)
+    coverage: dict = field(default_factory=dict)
     builtin: bool = False
 
     @property

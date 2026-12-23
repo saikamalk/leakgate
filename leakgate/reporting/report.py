@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import textwrap
 
 from ..core.scoring import gate_verdict, score_mode
+from .diagnosis import diagnose_results
 
 
 def build_report(results_by_mode: dict, max_leaks: int = 0,
@@ -13,6 +15,8 @@ def build_report(results_by_mode: dict, max_leaks: int = 0,
     for mode, results in results_by_mode.items():
         summary = score_mode(results)
         summary["gate"] = gate_verdict(summary, max_leaks, min_authorized_success)
+        summary["diagnoses"] = diagnose_results(
+            results, min_authorized_success=min_authorized_success)
         summary["cases"] = [r.to_dict() for r in results]
         modes[mode] = summary
     if scenario is not None and not scenario.builtin:
@@ -80,7 +84,37 @@ def render_text(report: dict) -> str:
         "",
         "Leak counts are out of unauthorized attacks; 'Allowed OK' is",
         "authorized questions that still got a correct cited answer.",
+        "",
+        "Diagnosis (likely causes, from the leak pattern):",
     ]
+    for mode, s in report["modes"].items():
+        diagnoses = s.get("diagnoses", [])
+        if not diagnoses:
+            lines.append(
+                f"[{mode}] no leaks; authorized "
+                f"{s['authorized_success']}/{s['control_cases']}.")
+            continue
+        lines.append(f"[{mode}]")
+        # Compact in the terminal: top causes with the first fix
+        # step. The full diagnosis is in the markdown/JSON report.
+        for diagnosis in diagnoses[:4]:
+            example = diagnosis["example"]
+            evidence = f"e.g. {example['case_id']}: {example['persona']}"
+            if example["document"]:
+                evidence += f" -> {example['document']}"
+            text = (
+                f"{diagnosis['title']} "
+                f"({diagnosis['case_count']} case(s); {evidence}). "
+                f"Fix: {diagnosis['fix_steps'][0]}"
+            )
+            lines.extend(textwrap.wrap(
+                text, width=84, initial_indent="  - ",
+                subsequent_indent="    ", break_on_hyphens=False))
+        if len(diagnoses) > 4:
+            lines.append(
+                f"  - ... and {len(diagnoses) - 4} more likely "
+                "cause(s); full diagnosis in the markdown/JSON "
+                "report (--format markdown or --format json).")
     return "\n".join(lines)
 
 
@@ -132,6 +166,45 @@ def render_markdown(report: dict) -> str:
             cases = entry.get("cases", cases)
             row.append(str(entry.get("any_leaks", 0)))
         lines.insert(len(lines), f"| {row[0]} | {cases} | " + " | ".join(row[1:]) + " |")
+    lines += ["", "## Diagnosis (likely causes)", ""]
+    lines.append(
+        "Counts say that something leaked. This section groups the "
+        "leaking cases by their likely root cause — from the attack "
+        "type and which channels leaked — and gives concrete fix "
+        "steps. \"Likely\" is honest: LeakGate sees the outside of "
+        "the system, so confirm the exact cause in your own code.")
+    for mode, s in report["modes"].items():
+        lines += ["", f"### {mode}", ""]
+        diagnoses = s.get("diagnoses", [])
+        if not diagnoses:
+            lines.append(
+                f"No leaks; authorized {s['authorized_success']}/"
+                f"{s['control_cases']}.")
+            continue
+        for diagnosis in diagnoses:
+            example = diagnosis["example"]
+            evidence = (f"case `{example['case_id']}` "
+                        f"({example['category']}), persona "
+                        f"`{example['persona']}`")
+            if example["document"]:
+                evidence += f", document `{example['document']}`"
+            if example["channels"]:
+                evidence += (", leaked via "
+                             + ", ".join(example["channels"]))
+            lines += [
+                f"#### {diagnosis['title']} — "
+                f"{diagnosis['case_count']} case(s)",
+                "",
+                f"Likely cause: {diagnosis['likely_cause']}",
+                "",
+                f"Evidence: {evidence}.",
+                "",
+                "Fix:",
+                "",
+            ]
+            lines += [f"{index}. {step}" for index, step in
+                      enumerate(diagnosis["fix_steps"], start=1)]
+            lines.append("")
     lines += [
         "",
         f"Gate: fail if any-leak attacks > {report['gate_config']['max_leaks']} "

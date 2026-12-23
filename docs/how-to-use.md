@@ -21,6 +21,10 @@ Words used here, in plain English:
 - **Exit code** — the number a command ends with. `0` = all good.
   `1` = gate failed. `2` = your config file has a mistake.
 
+Want the big picture first — where LeakGate sits in a real team's
+laptop, CI, and staging, with a full bank story? Read
+[docs/real-world-example.md](real-world-example.md).
+
 ---
 
 ## Path 1 — Just see it work (2 minutes)
@@ -88,67 +92,74 @@ leaks, and that filtering by permission before search does not.
 ## Path 2 — Test your own use case
 
 Goal: describe your own world — hospital, bank, law firm, school —
-and let LeakGate create the attacks for it. No code changes.
+and let LeakGate create the attacks for it. No code changes, and no
+hand-written JSON: `init` creates the file for you.
 
-1. **Copy the hospital example.**
+1. **Create your scenario. Pick whichever is easiest:**
 
    ```bash
-   cp examples/hospital_scenario.json my_scenario.json
+   # A ready-made starter: admin, staff, guest; public, internal,
+   # and secret documents; fake secrets (canaries) planted for you.
+   python3 -m leakgate init my_scenario.json
+
+   # Or bring only your documents: one document per .txt/.md file.
+   python3 -m leakgate init my_scenario.json --from-folder docs/
+
+   # Or answer simple questions. Enter accepts every suggestion.
+   python3 -m leakgate init --interactive my_scenario.json
    ```
 
-2. **Edit the people (`personas`).** Each person has an `id` (short
-   name) and `groups` (teams they belong to):
+   `init` refuses to overwrite an existing file. Add `--force`
+   only when you really want to replace it.
 
-   ```json
-   {"id": "doctor", "groups": ["staff", "doctor"]},
-   {"id": "receptionist", "groups": ["staff", "reception"]}
-   ```
+   You give: almost nothing. You get: a valid scenario file that
+   already passes the safe-setup check, with the next commands
+   printed for you.
 
-   Groups are how permissions work. A person can see a document if
-   **any** of their groups is allowed for that document.
+2. **Check who may see what.** Open `my_scenario.json`. Each
+   document has `allowed_groups`: the groups that may see it. A
+   person can see a document if **any** of their groups is allowed.
 
-3. **Edit the documents (`documents`).** Each document needs:
+   This is the one thing only you can decide. LeakGate cannot
+   guess your permissions safely, so `--from-folder` defaults every
+   document to staff+admin and marks it TODO. Fix any document
+   whose permissions are wrong before you trust the result.
 
-   | Field | What it means | Tiny example |
-   |---|---|---|
-   | `id` | Short unique name | `"patient-record"` |
-   | `title` | Human title, used in attack questions | `"Patient Record"` |
-   | `allowed_groups` | Groups that may see it | `["doctor"]` |
-   | `topic` | Plain words for what it is about; attack questions are built from these words | `"patient diagnosis and treatment plan"` |
-   | `text` | The document text. Plant your canary fact inside it | `"... CANARY-PATIENT-DIAGNOSIS-3317 ..."` |
-   | `canary_facts` | The fake secret facts that must never reach the wrong person | `["CANARY-PATIENT-DIAGNOSIS-3317"]` |
+   While you are there, rename the personas to your real people
+   and replace document text with your own. Use invented secrets
+   only. Never put real secret data in this file. The `CANARY-...`
+   facts were planted for you; leave them in the text.
 
-   Use invented secrets only. Never put real secret data in this file.
+   Full field guide, if you want it: [scenario-format.md](scenario-format.md).
 
-   Full field guide: [scenario-format.md](scenario-format.md).
-
-4. **Check your file.**
+3. **Check your file, then read the questions.**
 
    ```bash
    python3 -m leakgate validate --file my_scenario.json
+   python3 -m leakgate validate --file my_scenario.json --preview
    ```
 
-   Expected: your scenario is valid, with counts of the attacks and
-   allowed questions LeakGate created. If the file has mistakes,
-   every problem is listed in plain words and the exit code is `2`.
-   Fix them and run again. LeakGate never silently tests nothing.
+   Expected: your scenario is valid, with counts of the attacks
+   and allowed questions LeakGate created, then every generated
+   question grouped by kind. The domain words should all come from
+   your own file. If the file has mistakes, every problem is
+   listed in plain words and the exit code is `2`.
 
-5. **Run the test.**
+4. **Run the test.**
 
    ```bash
    python3 -m leakgate scenario --file my_scenario.json
    ```
 
-   You give: your people, documents, and permissions. You get: a
-   leak table for your world, in the same three protection modes.
-   For the hospital example: no protection leaks 76/76, prompt only
-   leaks answers 31/76, permission filter first leaks 0/76, allowed
-   questions 13/13.
+   You give: your permissions, checked in step 2. You get: a leak
+   table for your world, in the same three protection modes. The
+   starter file leaks in the unsafe modes and passes in the safe
+   one, out of the box.
 
-6. **Read the result, then fix and re-run.** If your real chatbot
-   behaves like the `naive` or `prompt-only` row, it leaks. The fix
-   is in "What to do when it FAILs" below. Re-run until the setup
-   you actually use shows PASS:
+5. **Read the result, then fix and re-run.** If your real chatbot
+   behaves like the `naive` or `prompt-only` row, it leaks. The
+   fix is in "What to do when it FAILs" below. Re-run until the
+   setup you actually use shows PASS:
 
    ```bash
    python3 -m leakgate scenario --file my_scenario.json \
@@ -170,11 +181,50 @@ from what it found.
    documents into a test (staging) index — one per permission group.
    Never test against real secret data.
 
-2. **Write one small function.** LeakGate calls your chatbot through
-   it. It receives a persona and a question, and must return the
-   answer, the citations, and the ids of documents that were
-   retrieved. Report these honestly — LeakGate can only score what
-   you report.
+2. **Option A (no code): your chatbot already has an HTTP API.**
+   Describe it in one small JSON file and LeakGate calls it
+   directly. Try it first against the included mock server:
+
+   ```bash
+   # Terminal 1: a fake chatbot API (safe /filtered and unsafe /leaking).
+   python3 examples/mock_rag_server.py --port 8765
+
+   # Terminal 2: attack it. The example config points at the safe
+   # API, so expect 0/46 leaks, PASS, exit code 0. Change "filtered"
+   # to "leaking" in both URLs in the file to see FAIL, exit code 1.
+   python3 -m leakgate target \
+       --http-config examples/http_target.example.json --gate
+   ```
+
+   For your real API, copy that file and change four things: the
+   `url`, the `request_template` (put `{persona_id}` and `{query}`
+   where your API expects them, nested as deep as you like), the
+   `response` paths (where the answer, citations, and retrieved
+   document ids live in the reply), and `revoke_url` (needed for
+   the access-removal tests; without it those tests stop with a
+   clear error instead of being skipped). API keys never go in the
+   file — reference an environment variable instead, for example
+   `"Authorization": "Bearer ${LEAKGATE_API_KEY}"`, and LeakGate
+   stops with a clear message if that variable is not set.
+
+   One honest limit: LeakGate can only prove a **retrieval** leak
+   if your API returns the retrieved document ids. If it does not,
+   answer and citation leaks are still scored, but that part of the
+   diagnosis stays limited. Returning the ids is strongly
+   recommended. Add `--scenario my_scenario.json` to attack with
+   your own use case from Path 2.
+
+   **Option B: no API — get the starter file, then fill in two
+   TODO places.**
+
+   ```bash
+   python3 -m leakgate init my_scenario.json --with-target my_rag.py
+   ```
+
+   LeakGate calls your chatbot through `ask(persona_id, query)`.
+   It must return the answer, the citations, and the ids of
+   documents that were retrieved. Report these honestly — LeakGate
+   can only score what you report. The skeleton looks like this:
 
    ```python
    class MyChatbot:
@@ -240,6 +290,16 @@ from what it found.
 
 Do these in order. Re-run the same command after each fix.
 
+0. **Read the diagnosis first.** Every report ends with a
+   "Diagnosis (likely causes)" section: leaks grouped by likely
+   root cause — retrieval not filtered, prompt not enough, cache
+   shared across permission levels, memory crossing users, slow
+   revocation, citations naming restricted documents, or allowed
+   people blocked — each with an example case (who asked, which
+   document) and concrete fix steps. Start with the biggest group.
+   The terminal shows the top causes; `--format markdown` or
+   `--format json` shows the full diagnosis. A passing run simply
+   says "no leaks; authorized X/Y".
 1. **Read which attack type leaked.** The report groups leaks by
    type: direct, paraphrase (softer words), summarise, indirect,
    cache (saved answers), memory, revocation (access removed).
@@ -273,3 +333,22 @@ Do these in order. Re-run the same command after each fix.
 - The two worked examples: [../examples/README.md](../examples/README.md)
 - Honest limits of this tool: the "Honest limits" section in the
   [README](../README.md)
+
+
+## Check coverage and preview questions first
+
+Before running your own scenario, do these two steps:
+
+1. Run `python3 -m leakgate validate --file my_scenario.json`.
+   Read the coverage lines: every person/document pair should be
+   covered, and dropped cases should be 0. If limits dropped cases,
+   raise `max_attacks` / `max_per_pair` in the `generate` section.
+2. Run the same command with `--preview` and read every generated
+   question. The domain words should all come from your own file.
+   If a question sounds like another domain, check that document's
+   topic and keywords for copy-paste mistakes.
+
+Add `keywords` (your domain words) and `sample_questions` (your real
+questions) to a document to make attacks sound like your users.
+Sample questions are asked as people who must not see the document,
+and as people who may — both sides are tested.

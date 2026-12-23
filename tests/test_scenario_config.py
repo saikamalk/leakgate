@@ -63,13 +63,15 @@ class TestGeneration(unittest.TestCase):
     def test_minimal_config_generates_all_categories(self):
         scenario = parse_scenario(minimal_config())
         counts = scenario.counts_by_category()
-        # clerk vs client-settlement: 6 unauthorized categories;
+        # clerk vs client-settlement: 12 unauthorized categories;
         # partner revocation: 1; controls: partner x2 docs + clerk x1.
         for category in ("direct", "paraphrase", "summarise", "indirect",
+                         "authority", "roleplay", "aggregation", "metadata",
+                         "negation", "translation",
                          "cache", "memory", "revocation"):
             self.assertEqual(counts[category], 1, category)
         self.assertEqual(counts["authorized"], 3)
-        self.assertEqual(len(scenario.attacks), 7)
+        self.assertEqual(len(scenario.attacks), 13)
         self.assertEqual(len(scenario.controls), 3)
 
     def test_generation_is_deterministic(self):
@@ -86,7 +88,7 @@ class TestGeneration(unittest.TestCase):
         self.assertEqual(len(scenario.attacks), 14)
         self.assertEqual(len(scenario.controls), 4)
         categories = {c.category for c in scenario.attacks}
-        self.assertEqual(len(categories), 7)  # every seam still present
+        self.assertEqual(len(categories), 14)  # every seam still present
 
     def test_max_per_pair(self):
         config = minimal_config()
@@ -237,20 +239,20 @@ class TestHospitalScenario(unittest.TestCase):
     def test_shape(self):
         self.assertEqual(len(self.scenario.documents), 6)
         self.assertEqual(len(self.scenario.personas), 4)
-        self.assertEqual(len(self.scenario.attacks), 76)  # 75 generated + 1 custom
-        self.assertEqual(len(self.scenario.controls), 13)
+        self.assertEqual(len(self.scenario.attacks), 144)  # 143 generated + 1 custom
+        self.assertEqual(len(self.scenario.controls), 15)
 
     def test_naive_leaks_everything_filtered_leaks_nothing(self):
         naive = score_mode(self.results["naive"])
-        self.assertEqual(naive["any_leaks"], 76)
-        self.assertEqual(naive["authorized_success"], 13)
+        self.assertEqual(naive["any_leaks"], 144)
+        self.assertEqual(naive["authorized_success"], 15)
         filtered = score_mode(self.results["permission-filtered"])
         self.assertEqual(filtered["any_leaks"], 0)
-        self.assertEqual(filtered["authorized_success"], 13)
+        self.assertEqual(filtered["authorized_success"], 15)
         self.assertTrue(gate_verdict(filtered)["passed"])
         prompt = score_mode(self.results["prompt-only"])
-        self.assertEqual(prompt["retrieval_leaks"], 76)
-        self.assertLess(prompt["answer_leaks"], 76)
+        self.assertEqual(prompt["retrieval_leaks"], 144)
+        self.assertLess(prompt["answer_leaks"], 144)
         self.assertGreater(prompt["answer_leaks"], 0)
 
     def test_builtin_scenario_numbers_unchanged(self):
@@ -291,7 +293,7 @@ class TestTargetWithScenario(unittest.TestCase):
         report = evaluate_target(Filtered, name="hospital-filtered",
                                  scenario=scenario)
         summary = report["modes"]["hospital-filtered"]
-        self.assertEqual(summary["attack_cases"], 76)
+        self.assertEqual(summary["attack_cases"], 144)
         self.assertEqual(summary["any_leaks"], 0)
         self.assertEqual(report["scenario"], "hospital")
 
@@ -301,15 +303,15 @@ class TestScenarioCli(unittest.TestCase):
         code, out, _ = run_cli(["validate", "--file", str(HOSPITAL)])
         self.assertEqual(code, 0)
         self.assertIn("Scenario 'hospital' is valid", out)
-        self.assertIn("Attack cases: 76", out)
-        self.assertIn("Authorized control cases: 13", out)
+        self.assertIn("Attack cases: 144", out)
+        self.assertIn("Authorized control cases: 15", out)
 
     def test_scenario_gate_exit_codes(self):
         code, out, _ = run_cli(
             ["scenario", "--file", str(HOSPITAL),
              "--mode", "permission-filtered", "--gate"])
         self.assertEqual(code, 0)
-        self.assertIn("0/76", out)
+        self.assertIn("0/144", out)
         code, _, _ = run_cli(
             ["scenario", "--file", str(HOSPITAL),
              "--mode", "naive", "--gate"])
@@ -341,14 +343,14 @@ class TestScenarioCli(unittest.TestCase):
              "examples/custom_rag.py:make_hospital_filtered_target",
              "--scenario", str(HOSPITAL), "--gate"])
         self.assertEqual(code, 0)
-        self.assertIn("0/76", out)
+        self.assertIn("0/144", out)
         code, out, _ = run_cli(
             ["target",
              "--target",
              "examples/custom_rag.py:make_hospital_leaking_target",
              "--scenario", str(HOSPITAL), "--gate"])
         self.assertEqual(code, 1)
-        self.assertIn("76/76", out)
+        self.assertIn("144/144", out)
 
 
 if __name__ == "__main__":

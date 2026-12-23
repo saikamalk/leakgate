@@ -16,9 +16,9 @@ happens.** This file is a plan, not permission.
       README stays short
 - [x] Plug-in interface for testing your own chatbot, with a worked
       example ([../examples/custom_rag.py](../examples/custom_rag.py))
-- [x] Your-own-use-case support (version 0.4.0): JSON scenario file,
+- [x] Your-own-use-case support (version 0.5.0): JSON scenario file,
       attacks created from the permission list, hospital example
-      with 76 attacks and 13 control questions, 85 tests passing
+      with 144 attacks and 15 control questions, 95 tests passing
 - [x] Code reorganised into clear folders (version 0.3.0):
       `core/`, `scenarios/`, `system/`, `targets/`, `reporting/`
 - [x] Automatic checks on GitHub (CI): tests on Python 3.10, 3.11,
@@ -34,9 +34,10 @@ happens.** This file is a plan, not permission.
 
 ## Next step, not done yet
 
-- [ ] **Terminal GIF for the README top** — a short animation of the
-      demo running: unsafe setup leaks 46/46, safe setup leaks 0/46.
-      This is the next step. It is not recorded yet.
+- [x] **Terminal GIF for the README top** — `assets/demo.gif`,
+      rendered from real demo output (unsafe 46/46 FAIL, prompt-only
+      answer 31/46 FAIL, safe 0/46 PASS, then diagnosis), embedded
+      near the top of the README with alt text. Local, not pushed.
 - [ ] Sai reviews the README, how-to-use guide, interview answers,
       and the draft résumé bullet
 
@@ -47,8 +48,8 @@ happens.** This file is a plan, not permission.
    `security`, `evaluation`, `rbac`, `acl`, `python`, `ci`.
 2. **Re-check CI is green** on the latest commit, right before
    going public.
-3. **Add the terminal GIF** at the top of the README, once recorded.
-   The CI badge is already there.
+3. **Terminal GIF** is already at the top of the README
+   (`assets/demo.gif`); confirm it renders after the push.
 4. **Pin plan:** pin FieldLock, LeakGate, and Acme on the GitHub
    profile; unpin Hmlet, which reads like a take-home assignment.
 5. **Optional PyPI publish:** `pip install leakgate`. Check the name
@@ -68,3 +69,8 @@ happens.** This file is a plan, not permission.
   between the two READMEs. Sai's words on 2026-12-23: "First let's
   focus on our new project. Let's connect acme later." Do not start
   until Sai says so.
+
+- [x] Coverage hardening (version 0.5.0): 14 attack kinds with wording variants, keywords/sample_questions, coverage report + preview, bank example (118 attacks, filtered 0/118), cross-domain isolation tests, 95 tests passing
+- [x] Setup friction (version 0.6.0, local, not pushed): `leakgate init` creates the scenario (defaults, --interactive questions, --from-folder documents), canaries auto-planted, --with-target starter chatbot file, 105 tests passing
+- [x] Diagnosis layer (version 0.7.0, local, not pushed): leaks grouped by likely root cause (retrieval, prompt, cache, memory, revocation, answer-without-retrieval, citation, over-blocking) with evidence case + fix steps in CLI/markdown/JSON; README "Why not just test manually?"; 114 tests passing
+- [x] HTTP target adapter + terminal GIF (version 0.8.0, local, not pushed): test any RAG API by JSON config (`target --http-config`, env-var secrets, mock server example), `assets/demo.gif` in README, 132 tests passing

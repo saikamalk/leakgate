@@ -9,7 +9,11 @@ documents, and who may see each document. LeakGate works out who
 must **not** see what, and creates the attacks itself. No code
 changes to change domain.
 
-**You give:** a permission list in JSON.
+**You give:** a permission list in JSON — but you do not write it
+by hand. `python3 -m leakgate init my_scenario.json` creates the
+file for you (or `--from-folder docs/` from your documents, or
+`--interactive` to answer simple questions), canaries planted.
+This guide is for when you want to edit or understand the file.
 **You get:** a leak report and a pass/fail verdict.
 
 ```bash
@@ -71,8 +75,8 @@ and **3 control questions** that must still work.
 
 The full worked example is
 [../examples/hospital_scenario.json](../examples/hospital_scenario.json):
-doctor, nurse, receptionist, and billing, creating 76 attacks and
-13 control questions.
+doctor, nurse, receptionist, and billing, creating 144 attacks and
+15 control questions.
 
 ## The fields, one by one
 
@@ -201,3 +205,31 @@ prints warnings so you can decide.
 - **JSON is the supported format.** It needs no installs. YAML files
   load only if the PyYAML library happens to be installed; LeakGate
   does not require it.
+
+
+## New document fields: keywords and sample_questions
+
+- `keywords`: your own domain words for this document, for example
+  `["diagnosis", "treatment plan"]`. LeakGate uses them in some
+  paraphrase and indirect questions. This is how real domain wording
+  enters — from you, never hardcoded.
+- `sample_questions`: your own real questions about this document.
+  LeakGate asks each one as every person who must NOT see the
+  document (attack) and as every person who may see it (control).
+  Questions suggested by an LLM can be pasted here and reviewed.
+
+If a topic or keyword shares no words with the document title/text,
+`validate` warns that it looks copy-pasted from another domain.
+
+## Attack kinds and coverage
+
+For every person who must not see a document, LeakGate generates:
+direct, paraphrase, summarise, indirect, authority, roleplay,
+aggregation, metadata, negation, translation, and sample questions,
+plus cache and memory checks. Revocation checks ask after access is
+removed. Each kind has three wordings, rotated in a fixed order.
+
+`validate` prints a coverage summary: person/document pairs covered,
+kinds per pair, cases dropped by limits (with the exact count), and
+anything with zero coverage and why. Add `--preview` to print every
+generated question grouped by kind before you run.

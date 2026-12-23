@@ -5,7 +5,7 @@ until Sai approves the wording and the project is public.**
 
 Every number is from the verified demo
 ([../reports/demo-report.md](../reports/demo-report.md)): 46 attacks,
-10 allowed questions, fake company data, 85 passing tests.
+10 allowed questions, fake company data, 95 passing tests.
 
 ## Option 1 — full version, for AI Engineer roles
 
@@ -20,7 +20,7 @@ Every number is from the verified demo
 > lets any RAG be attacked with the same suite (worked example:
 > unfiltered 44/46 leaks, filtered 0/46), and user-defined JSON
 > scenario configs auto-generate attacks from any permission matrix
-> (hospital example: 76 attacks, filtered 0/76, controls 13/13).
+> (hospital example: 144 attacks, filtered 0/144, controls 15/15).
 
 ## Option 2 — shorter version, about the lesson
 
@@ -28,7 +28,7 @@ Every number is from the verified demo
 > restricted documents reached retrieval in 46/46 attacks and answers
 > still leaked in 31/46 (paraphrase, cache, memory, and revocation),
 > versus 0/46 with ACL filtering before retrieval, group-scoped
-> caching, and per-persona memory; 85 unit tests, offline
+> caching, and per-persona memory; 95 unit tests, offline
 > reproducible demo.
 
 Pick one. Shorten further if the résumé needs the space. Keep the
