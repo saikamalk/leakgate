@@ -12,7 +12,7 @@ happens. This file is a plan, not a record of anything done.
       Python 3.10/3.11/3.12, permission-filtered gate pass, naive and
       prompt-only expected-fail checks, example target checks, packaging
 - [x] Packaging sanity: `pip install -e .` in a clean venv, `leakgate`
-      console script verified (v0.2.0)
+      console script verified (v0.3.0)
 - [x] Demo transcript from real output (`docs/demo-transcript.md`)
 - [ ] Optional: record a short terminal GIF from the transcript
 - [x] Private repo created: https://github.com/saikamalk/leakgate
@@ -22,6 +22,10 @@ happens. This file is a plan, not a record of anything done.
       (first run failed at setup — Python 3.9 unavailable on the
       runner; matrix moved to 3.10-3.12, fail-fast off)
 - [x] CI badge added to README
+- [x] Refactored into subpackages (v0.3.0): `core/`, `scenarios/`,
+      `system/`, `targets/`, `reporting/`, with compatibility shims
+      at the old flat paths; see `docs/architecture.md`. Local
+      verification done; push + CI re-confirmation still pending
 - [ ] Sai reviews README, demo, interview answers, résumé bullet draft
 
 ## Public launch — each step requires Sai approval

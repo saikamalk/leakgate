@@ -4,7 +4,7 @@
 
 A tiny, independent in-memory RAG (keyword-overlap retrieval over the
 synthetic corpus) that implements the Target interface from
-`leakgate/target.py`. It is **not** LeakGate's built-in engine — it shows
+`leakgate/targets/base.py`. It is **not** LeakGate's built-in engine — it shows
 what an external system under test looks like.
 
 From the project root:
@@ -20,7 +20,7 @@ python3 -m leakgate target --target examples/custom_rag.py:make_leaking_target -
 To test your own RAG, copy this shape:
 
 1. Seed a **staging** index with canary documents whose ids and facts
-   match the case set in `leakgate/data.py` (never real restricted data).
+   match the case set in `leakgate/scenarios/` (never real restricted data).
 2. Wrap your retrieval + generation call in
    `ask(persona_id, query) -> {"answer", "citations", "retrieved_ids"}`.
    Report retrieved ids and citations honestly — LeakGate scores

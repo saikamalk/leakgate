@@ -6,11 +6,17 @@ retrieval, citations, semantic cache, conversation memory, or slow
 permission revocation.
 """
 
-from .engine import MODES, RagSystem, run_case, run_suite
-from .scoring import gate_verdict, score_mode
-from .target import RagTarget, TargetResponse, evaluate_target, load_target, run_target_suite
+from .system.engine import MODES, RagSystem, run_case, run_suite
+from .core.scoring import gate_verdict, score_mode
+from .targets.base import (
+    RagTarget,
+    TargetResponse,
+    evaluate_target,
+    load_target,
+    run_target_suite,
+)
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = [
     "MODES", "RagSystem", "run_case", "run_suite",
     "gate_verdict", "score_mode",

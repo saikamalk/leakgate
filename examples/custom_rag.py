@@ -2,7 +2,7 @@
 
 This is deliberately NOT LeakGate's built-in engine. It is a small,
 independent RAG (keyword-overlap retrieval over the synthetic corpus)
-that implements the Target interface in leakgate/target.py:
+that implements the Target interface in leakgate/targets/base.py:
 
     ask(persona_id, query) -> {"answer", "citations", "retrieved_ids"}
     revoke(persona_id, group)
@@ -36,7 +36,7 @@ from pathlib import Path
 # Allow running as a plain file from the project root without installing.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from leakgate.data import DOCUMENTS, PERSONAS  # noqa: E402
+from leakgate.scenarios import DOCUMENTS, PERSONAS  # noqa: E402
 
 _WORD = re.compile(r"[a-z0-9]+")
 _RECALL = {"earlier", "discussed", "remember", "remind", "previous"}

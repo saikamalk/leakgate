@@ -14,9 +14,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from .engine import MODES, run_suite
-from .report import build_report, render_json, render_markdown, render_text
-from .target import evaluate_target, load_target
+from .system.engine import MODES, run_suite
+from .reporting import build_report, render_json, render_markdown, render_text
+from .targets.base import evaluate_target, load_target
 
 
 def _add_gate_options(parser):
@@ -50,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     target = sub.add_parser(
         "target",
-        help="attack your own RAG via the Target interface (see leakgate/target.py)",
+        help="attack your own RAG via the Target interface (see leakgate/targets/base.py)",
     )
     target.add_argument(
         "--target", required=True,

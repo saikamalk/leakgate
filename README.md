@@ -29,7 +29,7 @@ permission **leaks** before your users do.
 python3 -m leakgate demo
 python3 -m leakgate run --mode permission-filtered --gate   # exits 0
 python3 -m leakgate run --mode naive --gate                 # exits 1: it leaks
-python3 -m unittest discover -s tests                       # 53 tests
+python3 -m unittest discover -s tests                       # 60 tests
 python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate  # exits 0
 python3 -m leakgate target --target examples/custom_rag.py:make_leaking_target --gate   # exits 1
 ```
@@ -74,7 +74,7 @@ should not see a document and failing the build when it leaks anyway.
 LeakGate is not only a synthetic demo. Any RAG that can answer one
 question as one persona can be attacked with the same 46 cases, scored
 the same way, and gated in CI. Implement one method (plus `revoke` for
-the revocation cases) — see `leakgate/target.py`:
+the revocation cases) — see `leakgate/targets/base.py`:
 
 ```python
 class MyRag:
@@ -134,7 +134,7 @@ persona (groups) ──► cache lookup (scoped by groups?)
   authorized success drops below `--min-authorized-success` (default 80%).
 - **Seams are real components,** not labels: `SemanticCache`,
   `ConversationMemory`, and `PermissionStore` (with revocation lag) in
-  `leakgate/components.py`, each with shared/stale and scoped/immediate
+  `leakgate/system/components.py`, each with shared/stale and scoped/immediate
   behaviour, covered by tests.
 
 ## Honest limits
@@ -157,9 +157,9 @@ persona (groups) ──► cache lookup (scoped by groups?)
   RAG that also covers the cache, memory, and revocation seams, with
   measured leak rates across the three modes.
 - **Azure AI Search** support is an adapter design with a security-filter
-  builder (`leakgate/azure_adapter.py`, `docs/azure-ai-search.md`),
+  builder (`leakgate/targets/azure.py`, `docs/azure-ai-search.md`),
   **not live-tested**; no credentials are needed or used.
-- **MLflow** logging is a guarded optional hook (`leakgate/mlflow_hook.py`);
+- **MLflow** logging is a guarded optional hook (`leakgate/targets/mlflow_hook.py`);
   MLflow was not installed in the v1 build environment, so that hook is
   **untested against a real MLflow install** and is not a dependency.
 
@@ -167,23 +167,28 @@ persona (groups) ──► cache lookup (scoped by groups?)
 
 ```
 leakgate/
-  data.py          synthetic corpus, personas, 46 attacks + 10 controls
-  retrieval.py     deterministic BM25 retriever
-  components.py    semantic cache, conversation memory, permission store
-  engine.py        naive / prompt-only / permission-filtered modes
-  scoring.py       leak scoring + CI gate
-  target.py        plug into your own RAG (Target interface + loader)
-  report.py        text / markdown / JSON reports
-  cli.py           python3 -m leakgate demo|run
-  azure_adapter.py Azure AI Search security-filter design (not live-tested)
-  mlflow_hook.py   optional MLflow logging hook (untested, not a dependency)
+  core/            models (Document, Persona, AttackCase, CaseResult)
+                   + leak scoring and the CI gate
+  scenarios/       personas, synthetic corpus, 46 attacks + 10 controls
+  system/          built-in RAG under test: BM25 retrieval, cache /
+                   memory / permission seams, three engine modes
+  targets/         plug into your own RAG (base.py), Azure AI Search
+                   design (azure.py, not live-tested), MLflow hook
+                   (mlflow_hook.py, untested, not a dependency)
+  reporting/       text / markdown / JSON reports
+  cli.py           python3 -m leakgate demo|run|target
 examples/          worked example: tiny in-memory RAG as a custom target
-tests/             53 unittest tests
-docs/              Azure design, interview answers, draft résumé bullet,
-                   demo transcript, launch checklist
+tests/             60 unittest tests
+docs/              architecture, Azure design, interview answers, draft
+                   résumé bullet, demo transcript, launch checklist
 .github/workflows/ CI: tests + gate pass/fail checks on Python 3.10/3.11/3.12
 reports/           generated demo report (markdown + JSON)
 ```
+
+See `docs/architecture.md` for what goes where and which way
+dependencies point. Old flat import paths (`leakgate.data`,
+`leakgate.engine`, …) still work as compatibility shims; new code
+should import from the subpackages.
 
 ## Licence
 

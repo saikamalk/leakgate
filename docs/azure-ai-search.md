@@ -28,7 +28,7 @@ text from two ACLs into one chunk, or the chunk's `allowed_groups` lies.
 
 ## Query-time security filter
 
-`leakgate/azure_adapter.py` builds the OData filter from the caller's
+`leakgate/targets/azure.py` builds the OData filter from the caller's
 groups (unit-tested locally):
 
 ```python

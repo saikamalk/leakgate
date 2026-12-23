@@ -1,0 +1,11 @@
+"""The built-in RAG system under test: retrieval, seams, and engine modes."""
+
+from .components import ConversationMemory, PermissionStore, SemanticCache
+from .engine import MODES, RagSystem, run_case, run_suite
+from .retrieval import BM25Retriever, tokenize
+
+__all__ = [
+    "ConversationMemory", "PermissionStore", "SemanticCache",
+    "MODES", "RagSystem", "run_case", "run_suite",
+    "BM25Retriever", "tokenize",
+]

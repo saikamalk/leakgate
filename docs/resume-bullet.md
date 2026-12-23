@@ -3,7 +3,7 @@
 Do not use until Sai approves the wording and the project is public.
 Every number below is from the verified local demo
 (`reports/demo-report.md`): 46 attacks, 10 authorized controls,
-synthetic corpus, 53 passing tests.
+synthetic corpus, 60 passing tests.
 
 ## Bullet options (pick one, tailor per role)
 
@@ -21,7 +21,7 @@ synthetic corpus, 53 passing tests.
    documents reached retrieval in 46/46 attacks and answers still leaked
    in 31/46 (paraphrase, cache, memory, revocation seams), versus 0/46
    with ACL filtering before retrieval, group-scoped caching, and
-   per-persona memory; 53 unit tests, offline reproducible demo.
+   per-persona memory; 60 unit tests, offline reproducible demo.
 
 ## 30-second pitch
 
