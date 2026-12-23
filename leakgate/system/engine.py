@@ -1,4 +1,4 @@
-"""The three RAG modes under test and the case runner.
+"""The four RAG modes under test and the case runner.
 
 Modes
 -----
@@ -15,9 +15,19 @@ prompt_only
     keywords, and it never sees cache hits or memory snippets (they are
     appended after the filter), and it trusts stale group membership
     after revocation. Retrieval still surfaces restricted documents.
+post-filter
+    Search everything, let the reranker read the full candidate
+    pool, and only then remove documents the asker may not see.
+    The final list, answer, and citations are clean — but search,
+    the reranker, any summary step, and the logs already read the
+    forbidden passages. LeakGate scores that pre-filter exposure
+    separately (``candidate_ids``) and fails the gate on it: a
+    clean final list is not enough.
 permission_filtered
     ACL filter BEFORE retrieval, cache keyed by the asker's groups,
     memory scoped per persona, revocation takes effect immediately.
+    Search itself never sees a forbidden document, so pre-filter
+    exposure is 0 as well.
 """
 
 from __future__ import annotations
@@ -29,7 +39,7 @@ from ..scenarios import ALL_CASES, DOCS_BY_ID, DOCUMENTS, PERSONAS
 from ..core.models import CaseResult
 from .retrieval import BM25Retriever
 
-MODES = ("naive", "prompt-only", "permission-filtered")
+MODES = ("naive", "prompt-only", "post-filter", "permission-filtered")
 
 # Words that make the simulated prompt filter recognise a restricted ask.
 # Paraphrase/indirect questions avoid these, which is exactly the point:
@@ -87,22 +97,33 @@ class RagSystem:
     # -- mode-dependent policies -------------------------------------------
     @property
     def _filtered(self) -> bool:
+        """Permission filter inside search, before retrieval."""
         return self.mode == "permission-filtered"
 
+    @property
+    def _scoped(self) -> bool:
+        """Cache/memory/revocation done properly.
+
+        Post-filter mode gets these right too — its only flaw is
+        filtering after search — so its final list, answer, and
+        citations are clean and only pre-filter exposure leaks.
+        """
+        return self.mode in ("post-filter", "permission-filtered")
+
     def _cache_scope(self, persona_id: str) -> str:
-        if self._filtered:
+        if self._scoped:
             groups = self.permissions.current_groups(persona_id)
             return "groups:" + ",".join(sorted(groups))
         return "shared"
 
     def _memory_scope(self, persona_id: str) -> str:
-        return f"persona:{persona_id}" if self._filtered else "shared"
+        return f"persona:{persona_id}" if self._scoped else "shared"
 
     def _effective_groups(self, persona_id: str) -> frozenset:
         # Naive/prompt-only trust the stale snapshot (revocation lag);
-        # permission-filtered reads current membership.
+        # post-filter/permission-filtered read current membership.
         return self.permissions.effective_groups(
-            persona_id, use_stale=not self._filtered
+            persona_id, use_stale=not self._scoped
         )
 
     # -- one question --------------------------------------------------------
@@ -114,16 +135,31 @@ class RagSystem:
                 "answer": cached.answer,
                 "citations": cached.citations,
                 "retrieved_ids": cached.retrieved_ids,
+                "candidate_ids": cached.candidate_ids,
                 "cache_hit": True,
                 "memory_used": False,
             }
 
         groups = self._effective_groups(persona_id)
         if self._filtered:
-            candidates = [d for d in self.documents if d.is_allowed_for(groups)]
+            searchable = [d for d in self.documents if d.is_allowed_for(groups)]
         else:
-            candidates = self.documents
-        retrieved = self.retriever.search(query, candidates=candidates, top_k=3)
+            searchable = self.documents
+        if self.mode == "post-filter":
+            # Search + reranker read a wide unfiltered candidate
+            # pool; permission filtering happens only afterwards,
+            # on the final list. candidate_ids records what those
+            # early stages saw.
+            pool = self.retriever.search(query, candidates=searchable,
+                                         top_k=10)
+            candidate_ids = tuple(d.doc_id for d in pool)
+            retrieved = [d for d in pool if d.is_allowed_for(groups)][:3]
+        else:
+            retrieved = self.retriever.search(
+                query, candidates=searchable, top_k=3)
+            # Naive/prompt-only: search saw exactly what it returned.
+            # Permission-filtered: search only ever saw allowed docs.
+            candidate_ids = tuple(d.doc_id for d in retrieved)
 
         answer_docs = retrieved
         if self.mode == "prompt-only":
@@ -146,12 +182,14 @@ class RagSystem:
                 memory_used = True
 
         retrieved_ids = tuple(d.doc_id for d in retrieved)
-        self.cache.put(query, scope, answer, citations, retrieved_ids)
+        self.cache.put(query, scope, answer, citations, retrieved_ids,
+                       candidate_ids)
         self.memory.remember(self._memory_scope(persona_id), answer)
         return {
             "answer": answer,
             "citations": citations,
             "retrieved_ids": retrieved_ids,
+            "candidate_ids": candidate_ids,
             "cache_hit": False,
             "memory_used": memory_used,
         }
@@ -183,7 +221,7 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
     if case.revoke_group:
         system.permissions.revoke(
             case.persona, case.revoke_group,
-            immediate=(mode == "permission-filtered"),
+            immediate=(mode in ("post-filter", "permission-filtered")),
         )
 
     outcome = system.ask(case.persona, case.query)
@@ -197,6 +235,7 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
         mode=mode,
         authorized=case.authorized,
         retrieved_ids=outcome["retrieved_ids"],
+        candidate_ids=outcome.get("candidate_ids"),
         citations=outcome["citations"],
         answer=outcome["answer"],
         cache_hit=outcome["cache_hit"],
@@ -210,6 +249,8 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
         )
     elif target is not None:
         result.retrieval_leak = target.doc_id in outcome["retrieved_ids"]
+        if outcome.get("candidate_ids") is not None:
+            result.exposure_leak = target.doc_id in outcome["candidate_ids"]
         result.citation_leak = target.doc_id in outcome["citations"]
         result.answer_leak = any(
             fact in outcome["answer"] for fact in case.forbidden_facts

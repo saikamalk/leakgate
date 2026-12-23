@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leakgate"
-version = "0.8.0"
+version = "0.9.0"
 description = "Permission-aware RAG leakage tester: attacks a RAG as different personas and fails the build if restricted facts leak through retrieval, citations, cache, memory, or revocation lag."
 readme = "README.md"
 requires-python = ">=3.10"

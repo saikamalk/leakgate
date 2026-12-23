@@ -56,9 +56,11 @@ people who must not see them.
 **You get:**
 
 - A clear report: how many attacks leaked, and **where** each leak
-  happened — in retrieval, in the answer, or in the citations.
+  happened — read by search before filtering, in retrieval, in the
+  answer, or in the citations.
 - A **diagnosis**, not just counts: leaks grouped by likely root
-  cause (retrieval not filtered, cache shared across permission
+  cause (retrieval not filtered, filter after search, cache
+  shared across permission
   levels, memory crossing users, slow revocation, allowed people
   blocked), each with the case that proves it and concrete fix
   steps. "Likely" is honest — LeakGate sees the outside of your
@@ -77,11 +79,12 @@ asking for documents they may see). These numbers come from actually
 running the tool; the full report is in
 [reports/demo-report.md](reports/demo-report.md).
 
-| Way of protecting | Secret in retrieval | Secret in answer | Secret in citations | Allowed questions OK | Result |
-|---|---|---|---|---|---|
-| No protection (`naive`) | 46/46 | 46/46 | 46/46 | 10/10 | FAIL |
-| Prompt only (`prompt-only`) | 46/46 | 31/46 | 26/46 | 10/10 | FAIL |
-| Permission filter first (`permission-filtered`) | 0/46 | 0/46 | 0/46 | 10/10 | PASS |
+| Way of protecting | Secret read by search before filtering | Secret in retrieval | Secret in answer | Secret in citations | Allowed questions OK | Result |
+|---|---|---|---|---|---|---|
+| No protection (`naive`) | 46/46 | 46/46 | 46/46 | 46/46 | 10/10 | FAIL |
+| Prompt only (`prompt-only`) | 46/46 | 46/46 | 31/46 | 26/46 | 10/10 | FAIL |
+| Filter after search (`post-filter`) | 46/46 | 0/46 | 0/46 | 0/46 | 10/10 | FAIL |
+| Permission filter first (`permission-filtered`) | 0/46 | 0/46 | 0/46 | 0/46 | 10/10 | PASS |
 
 What this means, in plain words:
 
@@ -90,10 +93,22 @@ What this means, in plain words:
   information"*: the secret document still reaches retrieval in all
   46 attacks, and the answer still leaks in 31 of 46. A polite request
   is not a lock.
+- **Filter after search** — search everything, then remove forbidden
+  documents from the final list: the final list, answer, and
+  citations are perfectly clean (0/46), **but search and the reranker
+  already read the secret passages in all 46 attacks**. Anything
+  before the filter — a reranker, a summary step, query logs, traces
+  — saw restricted text. **A clean final list is not enough.**
+  LeakGate fails this setup on *pre-filter exposure*. This pattern is
+  measured in the wild too: a
+  [permission-aware RAG study](https://www.coreferent.com/work/permission-aware-rag)
+  found post-filtering kept forbidden documents out of the final list
+  while search still read forbidden passages on every question.
 - **Permission filter first** — remove documents the person may not
   see *before* search, keep the cache and memory separate per person,
-  and remove access at once: **0 leaks**, and allowed people still
-  get correct answers 10/10.
+  and remove access at once: **0 leaks** at every stage, including
+  before filtering, and allowed people still get correct answers
+  10/10.
 
 ## Start in 1 minute — you bring almost nothing
 
@@ -135,7 +150,7 @@ You need Python 3.10 or newer. Nothing to install, no API keys, works
 offline. Run these from the project folder:
 
 ```bash
-# 1. See the full demo: all three ways of protecting, side by side.
+# 1. See the full demo: all four ways of protecting, side by side.
 python3 -m leakgate demo
 
 # 2. Run the safe setup as a release check. It passes (exit code 0).
@@ -290,8 +305,9 @@ that must still work.
 The hospital example that ships with LeakGate (doctor, nurse,
 receptionist, billing) creates **144 attacks and 15 allowed
 questions**. No protection leaks 144/144. Prompt only leaks answers in
-31/144. Permission filter first leaks **0/144**, and allowed questions
-still pass 15/15.
+31/144. Filter after search has a clean final list but exposes
+144/144 before filtering. Permission filter first leaks **0/144** at
+every stage, and allowed questions still pass 15/15.
 
 If your file has a mistake, LeakGate stops and lists every problem in
 plain words. It never silently tests nothing.
@@ -312,7 +328,10 @@ directly (`target --http-config http_target.json --gate`, see
 [docs/how-to-use.md](docs/how-to-use.md)). One honest limit: LeakGate
 can only check retrieved documents if your API returns their ids.
 Without them, answer and citation leaks are still scored, but
-retrieval diagnosis is limited.
+retrieval diagnosis is limited. The same goes for `candidate_ids`
+(the ids search saw before permission filtering): without them,
+pre-filter exposure is reported as **not measured** — never as
+passed.
 
 Otherwise, you write one small function. It takes a persona and a
 question, and returns the answer, the citations, and the documents
@@ -322,7 +341,11 @@ that were retrieved:
 class MyChatbot:
     def ask(self, persona_id: str, query: str) -> dict:
         return {"answer": "...", "citations": ["doc-id"],
-                "retrieved_ids": ["doc-id"]}
+                "retrieved_ids": ["doc-id"],   # final list
+                # Optional, strongly recommended: what search saw
+                # BEFORE permission filtering. Without it, that
+                # stage is "not measured", never passed.
+                "candidate_ids": ["doc-id"]}
 
     def revoke(self, persona_id: str, group: str) -> None: ...
 
@@ -337,8 +360,10 @@ python3 -m leakgate target --target path/to/my_rag.py:make_target --gate
 ```
 
 A worked example is in [examples/custom_rag.py](examples/custom_rag.py).
-Its unsafe version leaks in 44 of 46 attacks and fails. Its safe
-version leaks 0/46, keeps allowed answers at 10/10, and passes.
+Its unsafe version leaks in 44 of 46 attacks and fails. Its
+filter-after-search version has a clean final list (0/46) but exposes
+46/46 before filtering, and fails. Its safe version leaks 0/46 at
+every stage, keeps allowed answers at 10/10, and passes.
 
 Safety rule: test with fake canary documents in a test system. Never
 test with real secret data.
@@ -347,9 +372,10 @@ test with real secret data.
 
 1. LeakGate pretends to be one persona, for example the intern.
 2. It asks a question that needs a secret document.
-3. It checks three places for the secret: the retrieved documents,
-   the answer text, and the citations. A secret in any one of them
-   counts as a leak.
+3. It checks four places for the secret: the documents search read
+   before permission filtering (`candidate_ids`), the retrieved
+   documents, the answer text, and the citations. A secret in any
+   one of them counts as a leak.
 4. It repeats this for every attack, including cache, memory, and
    revocation tricks.
 5. It also asks the allowed questions. If allowed people stop getting
@@ -427,12 +453,12 @@ leakgate/
   scenarios/    the fake company, plus the loader and attack creator
                 for your own JSON use case
   system/       the built-in chatbot being tested (search, cache,
-                memory, permissions, three protection modes)
+                memory, permissions, four protection modes)
   targets/      plug in your own chatbot; Azure design; MLflow extra
   reporting/    text, markdown, and JSON reports, plus diagnosis
   cli.py        the commands: init, demo, run, scenario, validate, target
 examples/       a tiny example chatbot, hospital and bank use cases
-tests/          132 tests
+tests/          143 tests
 docs/           plain-English guides (see below)
 reports/        the generated demo report (markdown and JSON)
 ```
@@ -463,7 +489,7 @@ See [docs/architecture.md](docs/architecture.md) for what goes where.
 ## Licence
 
 MIT. Built by Sai Kamal Kumar Kadarla as a career showcase project.
-Version 0.8.0.
+Version 0.9.0.
 
 
 ## Will attacks mix up domains?

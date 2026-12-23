@@ -75,11 +75,15 @@ Expected: valid, questions previewed, then PASS with exit code `0`.
 ### `python3 -m leakgate demo`
 
 Runs all 46 attacks and 10 allowed questions against the built-in
-fake company, three ways: no protection, prompt only, and permission
-filter first. Prints one comparison table.
+fake company, four ways: no protection, prompt only, filter after
+search, and permission filter first. Prints one comparison table,
+including pre-filter exposure (secret documents search read before
+filtering).
 
 Expected: no protection leaks 46/46, prompt only leaks answers
-31/46, permission filter first leaks 0/46. Exit code `0` — the demo
+31/46, filter after search is clean in the final list (0/46) but
+exposes 46/46 before filtering, permission filter first leaks 0/46
+at every stage. Exit code `0` — the demo
 itself always "succeeds"; it is showing you the difference.
 
 To also save the report to files:
@@ -111,9 +115,18 @@ Runs the "please do not reveal secrets" setup as a release check.
 Expected: secret documents reach retrieval 46/46, answers leak
 31/46, FAIL, exit code `1`.
 
+### `python3 -m leakgate run --mode post-filter --gate`
+
+Runs the "search everything, filter the final list" setup as a
+release check.
+
+Expected: final list, answers, and citations clean (0/46), but
+pre-filter exposure 46/46 — search/reranker already read the secret
+passages — FAIL, exit code `1`. A clean final list is not enough.
+
 Useful options for `run` (and for `scenario` and `target` below):
 
-- `--mode all` — run all three setups.
+- `--mode all` — run all four setups.
 - `--format json` or `--format markdown` — print the report in that
   format instead of plain text.
 - `--output report.md` — save the report to a file.
@@ -144,11 +157,12 @@ the exit code is `2`. Fix the file and run again.
 
 ### `python3 -m leakgate scenario --file examples/hospital_scenario.json`
 
-Runs the three built-in setups against your use case.
+Runs the four built-in setups against your use case.
 
 Expected for the hospital file: no protection leaks 144/144, prompt
-only leaks answers 31/144, permission filter first leaks 0/144,
-allowed questions 15/15. Exit code `0`.
+only leaks answers 31/144, filter after search exposes 144/144
+before filtering with a clean final list, permission filter first
+leaks 0/144, allowed questions 15/15. Exit code `0`.
 
 ### `python3 -m leakgate scenario --file examples/hospital_scenario.json --mode permission-filtered --gate`
 
@@ -162,7 +176,9 @@ instead, expect 144/144 leaks, FAIL, exit code `1`.
 Two ways. If your chatbot already has an HTTP API, describe it in a
 config file and write no code. Otherwise, your chatbot needs one
 function, `ask(persona_id, query)`, returning the answer, citations,
-and retrieved document ids — plus `revoke` for the access-removal
+retrieved document ids, and ideally `candidate_ids` (ids search saw
+before permission filtering; without them that stage is reported
+"not measured", never passed) — plus `revoke` for the access-removal
 tests. A worked example is in
 [../examples/custom_rag.py](../examples/custom_rag.py), explained in
 [../examples/README.md](../examples/README.md).
@@ -171,7 +187,8 @@ tests. A worked example is in
 
 Attacks your chatbot's HTTP API directly. The config file says the
 URL, where `{persona_id}` and `{query}` go in the request, and where
-the answer, citations, and retrieved document ids live in the reply
+the answer, citations, retrieved document ids, and candidate ids
+(ids search saw before permission filtering) live in the reply
 (dotted paths like `data.answer`). Header secrets are referenced as
 environment variables, for example
 `"Authorization": "Bearer ${LEAKGATE_API_KEY}"` — never written in
@@ -187,6 +204,8 @@ with an error, or does not return JSON — the message says which.
 Honest limit: if your API does not return retrieved document ids,
 LeakGate still scores answer and citation leaks, but it cannot
 prove a retrieval leak, so that part of the diagnosis is limited.
+If it does not return candidate ids, pre-filter exposure is
+reported as not measured — never as passed.
 
 Try it without a real API, using the included mock server:
 
@@ -198,7 +217,9 @@ python3 -m leakgate target \
 
 Expected: 0/46 leaks, allowed questions 10/10, PASS, exit code `0`.
 Change `filtered` to `leaking` in both URLs in the example file and
-expect leaks in 44/46 attacks, FAIL, exit code `1`.
+expect leaks in 44/46 attacks, FAIL, exit code `1`. Change it to
+`post-filter` and expect a clean final list (0/46) but pre-filter
+exposure 46/46, FAIL, exit code `1`.
 
 ### `python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate`
 
@@ -211,6 +232,14 @@ Expected: 0/46 leaks, allowed questions 10/10, PASS, exit code `0`.
 Attacks the unsafe example chatbot.
 
 Expected: leaks in 44/46 attacks, FAIL, exit code `1`.
+
+### `python3 -m leakgate target --target examples/custom_rag.py:make_post_filter_target --gate`
+
+Attacks the filter-after-search example chatbot: clean final list,
+answer, and citations, but search already read the secrets.
+
+Expected: retrieval/answer/citation leaks 0/46, pre-filter exposure
+46/46, FAIL, exit code `1`.
 
 ### `python3 -m leakgate target --target path/to/my_rag.py:make_target --gate`
 
@@ -242,10 +271,10 @@ test with real secret data.
 
 ### `python3 -m unittest discover -s tests`
 
-Runs LeakGate's own test suite: 132 tests covering scoring, the gate,
+Runs LeakGate's own test suite: 143 tests covering scoring, the gate,
 attack creation, config checking, and the examples.
 
-Expected: `Ran 132 tests` and `OK`, exit code `0`.
+Expected: `Ran 143 tests` and `OK`, exit code `0`.
 
 ## 6. Get help on any command
 
@@ -278,6 +307,7 @@ attacks, 13 controls, dropped by caps: 0, exit code `0`.
 
 ### `python3 -m leakgate scenario --file examples/bank_scenario.json`
 
-Runs the three protection modes on the bank example. Expected: no
-protection leaks 118/118, prompt only leaks answers 25/118,
-permission filter first leaks 0/118, allowed questions 13/13.
+Runs the four protection modes on the bank example. Expected: no
+protection leaks 118/118, prompt only leaks answers 25/118, filter
+after search exposes 118/118 before filtering, permission filter
+first leaks 0/118, allowed questions 13/13.

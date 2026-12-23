@@ -133,8 +133,9 @@ and names this one directly — "Saved answers crossed permission
 levels (cache)" — with the example case that proves it (which
 persona, which document) and the fix: include the persona's groups
 in the cache key, never share cached answers across permission
-levels. Retrieval, memory, revocation, citation, and
-over-blocking leaks each get their own named cause and fix steps,
+levels. Retrieval, filter-after-search exposure, memory,
+revocation, citation, and over-blocking leaks each get their own
+named cause and fix steps,
 so the team starts fixing in the right place instead of reading
 118 individual failures.
 
@@ -143,26 +144,31 @@ protection is not enough. Verified output of
 `python3 -m leakgate scenario --file examples/bank_scenario.json`:
 
 ```text
-Mode                    Retrieval   Answer  Citation  Any leak  Allowed OK  Gate
-------------------------------------------------------------------------------------
-naive                  118/118   118/118   118/118   118/118      13/13     FAIL
-prompt-only            118/118    25/118    25/118   118/118      13/13     FAIL
-permission-filtered      0/118     0/118     0/118     0/118      13/13     PASS
+Mode                    Retrieval  Exposure   Answer  Citation  Any leak  Allowed OK  Gate
+----------------------------------------------------------------------------------------------
+naive                  118/118    118/118  118/118   118/118   118/118      13/13     FAIL
+prompt-only            118/118    118/118   25/118    25/118   118/118      13/13     FAIL
+post-filter              0/118    118/118    0/118     0/118   118/118      13/13     FAIL
+permission-filtered      0/118      0/118     0/118     0/118     0/118      13/13     PASS
 ```
 
 Read it as: with no protection, all 118 attacks leak. Telling the
 model "please don't reveal" still lets every restricted document
-into retrieval (118/118) and leaks 25 answers. Filtering by
-permission **before** search leaks 0/118, and allowed people still
-get 13/13 correct answers.
+into retrieval (118/118) and leaks 25 answers. Filtering after
+search gives a clean final list (0/118) but search already read the
+restricted passages in 118/118 attacks — a clean final list is not
+enough. Filtering by permission **before** search leaks 0/118 at
+every stage, and allowed people still get 13/13 correct answers.
 
 ### Day 3 — fix, re-run, PASS
 
 Following the diagnosis, the team makes two changes in the
 chatbot, not in LeakGate:
 
-1. Filter documents by the asker's permissions **before** search,
-   so a restricted document never reaches the model.
+1. Filter documents by the asker's permissions **before** search
+   (inside the search query), so a restricted document is never
+   read by search, the reranker, or the logs — not just removed
+   from the final list.
 2. Scope the cache and conversation memory per user, so one
    person's answer is never served to another.
 

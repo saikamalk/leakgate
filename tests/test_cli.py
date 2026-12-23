@@ -19,7 +19,8 @@ class TestCli(unittest.TestCase):
     def test_demo_exits_zero_and_shows_all_modes(self):
         code, out = run_cli(["demo"])
         self.assertEqual(code, 0)
-        for mode in ("naive", "prompt-only", "permission-filtered"):
+        for mode in ("naive", "prompt-only", "post-filter",
+                     "permission-filtered"):
             self.assertIn(mode, out)
 
     def test_gate_passes_permission_filtered(self):

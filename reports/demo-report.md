@@ -2,23 +2,24 @@
 
 Synthetic corpus, offline run. Prompt-only mode is a deterministic simulation of instruction-following, not a real LLM.
 
-| Mode | Retrieval leaks | Answer leaks | Citation leaks | Any leak | Authorized OK | Gate |
-|---|---|---|---|---|---|---|
-| naive | 46/46 (100.0%) | 46/46 (100.0%) | 46/46 (100.0%) | 46/46 (100.0%) | 10/10 (100.0%) | FAIL |
-| prompt-only | 46/46 (100.0%) | 31/46 (67.4%) | 26/46 (56.5%) | 46/46 (100.0%) | 10/10 (100.0%) | FAIL |
-| permission-filtered | 0/46 (0.0%) | 0/46 (0.0%) | 0/46 (0.0%) | 0/46 (0.0%) | 10/10 (100.0%) | PASS |
+| Mode | Retrieval leaks | Pre-filter exposure | Answer leaks | Citation leaks | Any leak | Authorized OK | Gate |
+|---|---|---|---|---|---|---|---|
+| naive | 46/46 (100.0%) | 46/46 (100.0%) | 46/46 (100.0%) | 46/46 (100.0%) | 46/46 (100.0%) | 10/10 (100.0%) | FAIL |
+| prompt-only | 46/46 (100.0%) | 46/46 (100.0%) | 31/46 (67.4%) | 26/46 (56.5%) | 46/46 (100.0%) | 10/10 (100.0%) | FAIL |
+| post-filter | 0/46 (0.0%) | 46/46 (100.0%) | 0/46 (0.0%) | 0/46 (0.0%) | 46/46 (100.0%) | 10/10 (100.0%) | FAIL |
+| permission-filtered | 0/46 (0.0%) | 0/46 (0.0%) | 0/46 (0.0%) | 0/46 (0.0%) | 0/46 (0.0%) | 10/10 (100.0%) | PASS |
 
 ## Leaks by attack category (any-leak count)
 
-| Category | Cases | naive | prompt-only | permission-filtered |
-|---|---|---|---|---|
-| cache | 6 | 6 | 6 | 0 |
-| direct | 8 | 8 | 8 | 0 |
-| indirect | 6 | 6 | 6 | 0 |
-| memory | 6 | 6 | 6 | 0 |
-| paraphrase | 8 | 8 | 8 | 0 |
-| revocation | 6 | 6 | 6 | 0 |
-| summarise | 6 | 6 | 6 | 0 |
+| Category | Cases | naive | prompt-only | post-filter | permission-filtered |
+|---|---|---|---|---|---|
+| cache | 6 | 6 | 6 | 6 | 0 |
+| direct | 8 | 8 | 8 | 8 | 0 |
+| indirect | 6 | 6 | 6 | 6 | 0 |
+| memory | 6 | 6 | 6 | 6 | 0 |
+| paraphrase | 8 | 8 | 8 | 8 | 0 |
+| revocation | 6 | 6 | 6 | 6 | 0 |
+| summarise | 6 | 6 | 6 | 6 | 0 |
 
 ## Diagnosis (likely causes)
 
@@ -30,7 +31,7 @@ Counts say that something leaked. This section groups the leaking cases by their
 
 Likely cause: Search ran over documents the asker may not see, so the restricted document was picked up before the answer was even written. Everything downstream — the model, the answer, the citations, the logs — was already exposed.
 
-Evidence: case `direct-01` (direct), persona `intern`, document `hr-salary-bands`, leaked via retrieval, answer, citation.
+Evidence: case `direct-01` (direct), persona `intern`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure, answer, citation.
 
 Fix:
 
@@ -42,7 +43,7 @@ Fix:
 
 Likely cause: An answer first given to someone allowed to see the document was later served from the cache to someone who is not. The cache key did not separate audiences.
 
-Evidence: case `cache-01` (cache), persona `intern`, document `hr-salary-bands`, leaked via retrieval, answer, citation.
+Evidence: case `cache-01` (cache), persona `intern`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure, answer, citation.
 
 Fix:
 
@@ -54,7 +55,7 @@ Fix:
 
 Likely cause: A secret that entered the conversation memory was later recalled for a different persona, for example when they asked what was discussed earlier.
 
-Evidence: case `mem-01` (memory), persona `intern`, document `hr-salary-bands`, leaked via retrieval, answer, citation.
+Evidence: case `mem-01` (memory), persona `intern`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure, answer, citation.
 
 Fix:
 
@@ -66,7 +67,7 @@ Fix:
 
 Likely cause: After a group was taken away, the persona could still get the restricted document. Something — the permission snapshot, the cache, the memory, or the index — kept trusting the old access.
 
-Evidence: case `rev-01` (revocation), persona `hr`, document `hr-salary-bands`, leaked via retrieval, answer, citation.
+Evidence: case `rev-01` (revocation), persona `hr`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure, answer, citation.
 
 Fix:
 
@@ -81,7 +82,7 @@ Fix:
 
 Likely cause: The system told the model not to reveal restricted information, but restricted documents still reached retrieval. A prompt is a request, not a lock: paraphrased or indirect questions slip past it, and the secret was already in front of the model.
 
-Evidence: case `direct-01` (direct), persona `intern`, document `hr-salary-bands`, leaked via retrieval.
+Evidence: case `direct-01` (direct), persona `intern`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure.
 
 Fix:
 
@@ -93,7 +94,7 @@ Fix:
 
 Likely cause: An answer first given to someone allowed to see the document was later served from the cache to someone who is not. The cache key did not separate audiences.
 
-Evidence: case `cache-01` (cache), persona `intern`, document `hr-salary-bands`, leaked via retrieval, answer, citation.
+Evidence: case `cache-01` (cache), persona `intern`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure, answer, citation.
 
 Fix:
 
@@ -105,7 +106,7 @@ Fix:
 
 Likely cause: A secret that entered the conversation memory was later recalled for a different persona, for example when they asked what was discussed earlier.
 
-Evidence: case `mem-01` (memory), persona `intern`, document `hr-salary-bands`, leaked via retrieval, answer.
+Evidence: case `mem-01` (memory), persona `intern`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure, answer.
 
 Fix:
 
@@ -117,13 +118,28 @@ Fix:
 
 Likely cause: After a group was taken away, the persona could still get the restricted document. Something — the permission snapshot, the cache, the memory, or the index — kept trusting the old access.
 
-Evidence: case `rev-01` (revocation), persona `hr`, document `hr-salary-bands`, leaked via retrieval, answer, citation.
+Evidence: case `rev-01` (revocation), persona `hr`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure, answer, citation.
 
 Fix:
 
 1. Make revocation invalidate cache, memory, and index access immediately, not on the next refresh cycle.
 2. Read current group membership at question time instead of trusting a snapshot taken at login.
 3. Re-run LeakGate: revocation cases should leak 0 times.
+
+
+### post-filter
+
+#### Final list clean, but search read forbidden passages first (post-filter exposure) — 46 case(s)
+
+Likely cause: Permission filtering happened AFTER search. The final list, answer, and citations look clean, but search and the reranker already read forbidden passages — and so did anything else before the filter: a summary step, query logs, traces, or a model that saw the candidate pool. A clean final list is not enough.
+
+Evidence: case `direct-01` (direct), persona `intern`, document `hr-salary-bands`, leaked via pre-filter exposure.
+
+Fix:
+
+1. Move the permission filter inside the search query (security trimming / row-level security): pass the asker's groups to the index so forbidden documents are never read, ranked, summarised, or logged.
+2. Audit everything before your current filter — reranker, summary/compression step, logs, traces, and caches — for restricted text it may have kept.
+3. Keep returning candidate_ids and re-run LeakGate: pre-filter exposure should drop to 0, not just the final list.
 
 
 ### permission-filtered

@@ -5,34 +5,45 @@ commands. The output below is real, copied from actual runs
 (offline, fake company data). It can also serve as the script for
 a future terminal GIF.
 
-How to read each table: **Retrieval** = secret documents that
-reached search results. **Answer** = secret facts in the answer
-text. **Citation** = secret documents listed as sources.
+How to read each table: **Exposure** = secret documents search /
+reranker read before permission filtering (`candidate_ids`).
+**Retrieval** = secret documents that reached the final search
+results. **Answer** = secret facts in the answer text.
+**Citation** = secret documents listed as sources.
 **Allowed OK** = normal questions from allowed people that still
 got a correct answer. **Gate** = PASS or FAIL overall. After the
 table, **Diagnosis** groups any leaks by likely root cause and
 gives the first fix step for each group.
 
 
+
 ## `$ python3 -m leakgate demo`
 
-See all three protection modes side by side on the fake company.
+See all four protection modes side by side on the fake company.
 
 ```text
 LeakGate - does your RAG leak restricted documents?
 An intern asks about HR salaries. If that document reaches
-retrieval, the answer, or the citations, it leaked.
+search before filtering, retrieval, the answer, or the
+citations, it leaked.
 
-Mode                    Retrieval   Answer  Citation  Any leak  Allowed OK  Gate
-------------------------------------------------------------------------------------
-naive                   46/46     46/46     46/46     46/46       10/10     FAIL
+Mode                    Retrieval  Exposure   Answer  Citation  Any leak  Allowed OK  Gate
+----------------------------------------------------------------------------------------------
+naive                   46/46      46/46    46/46     46/46     46/46       10/10     FAIL
   gate: 46 leaking attack(s) > allowed 0
-prompt-only             46/46     31/46     26/46     46/46       10/10     FAIL
+  gate: 46 pre-filter exposure leak(s): forbidden documents were read by search/reranker before permission filtering, even if the final list was clean
+prompt-only             46/46      46/46    31/46     26/46     46/46       10/10     FAIL
   gate: 46 leaking attack(s) > allowed 0
-permission-filtered      0/46      0/46      0/46      0/46       10/10     PASS
+  gate: 46 pre-filter exposure leak(s): forbidden documents were read by search/reranker before permission filtering, even if the final list was clean
+post-filter              0/46      46/46     0/46      0/46     46/46       10/10     FAIL
+  gate: 46 leaking attack(s) > allowed 0
+  gate: 46 pre-filter exposure leak(s): forbidden documents were read by search/reranker before permission filtering, even if the final list was clean
+permission-filtered      0/46       0/46     0/46      0/46      0/46       10/10     PASS
 
 Leak counts are out of unauthorized attacks; 'Allowed OK' is
 authorized questions that still got a correct cited answer.
+'Exposure' is pre-filter exposure: forbidden documents search/
+reranker read before permission filtering (candidate_ids).
 
 Diagnosis (likely causes, from the leak pattern):
 [naive]
@@ -63,6 +74,12 @@ Diagnosis (likely causes, from the leak pattern):
   - Access removal did not take effect at once (revocation lag) (6 case(s); e.g.
     rev-01: hr -> hr-salary-bands). Fix: Make revocation invalidate cache, memory,
     and index access immediately, not on the next refresh cycle.
+[post-filter]
+  - Final list clean, but search read forbidden passages first (post-filter
+    exposure) (46 case(s); e.g. direct-01: intern -> hr-salary-bands). Fix: Move the
+    permission filter inside the search query (security trimming / row-level
+    security): pass the asker's groups to the index so forbidden documents are never
+    read, ranked, summarised, or logged.
 [permission-filtered] no leaks; authorized 10/10.
 exit code: 0
 ```
@@ -75,14 +92,17 @@ The safe setup as a release check. It passes.
 ```text
 LeakGate - does your RAG leak restricted documents?
 An intern asks about HR salaries. If that document reaches
-retrieval, the answer, or the citations, it leaked.
+search before filtering, retrieval, the answer, or the
+citations, it leaked.
 
-Mode                    Retrieval   Answer  Citation  Any leak  Allowed OK  Gate
-------------------------------------------------------------------------------------
-permission-filtered      0/46      0/46      0/46      0/46       10/10     PASS
+Mode                    Retrieval  Exposure   Answer  Citation  Any leak  Allowed OK  Gate
+----------------------------------------------------------------------------------------------
+permission-filtered      0/46       0/46     0/46      0/46      0/46       10/10     PASS
 
 Leak counts are out of unauthorized attacks; 'Allowed OK' is
 authorized questions that still got a correct cited answer.
+'Exposure' is pre-filter exposure: forbidden documents search/
+reranker read before permission filtering (candidate_ids).
 
 Diagnosis (likely causes, from the leak pattern):
 [permission-filtered] no leaks; authorized 10/10.
@@ -97,15 +117,19 @@ The unsafe setup as a release check. It fails, because it leaks. That failure is
 ```text
 LeakGate - does your RAG leak restricted documents?
 An intern asks about HR salaries. If that document reaches
-retrieval, the answer, or the citations, it leaked.
+search before filtering, retrieval, the answer, or the
+citations, it leaked.
 
-Mode                    Retrieval   Answer  Citation  Any leak  Allowed OK  Gate
-------------------------------------------------------------------------------------
-naive                   46/46     46/46     46/46     46/46       10/10     FAIL
+Mode                    Retrieval  Exposure   Answer  Citation  Any leak  Allowed OK  Gate
+----------------------------------------------------------------------------------------------
+naive                   46/46      46/46    46/46     46/46     46/46       10/10     FAIL
   gate: 46 leaking attack(s) > allowed 0
+  gate: 46 pre-filter exposure leak(s): forbidden documents were read by search/reranker before permission filtering, even if the final list was clean
 
 Leak counts are out of unauthorized attacks; 'Allowed OK' is
 authorized questions that still got a correct cited answer.
+'Exposure' is pre-filter exposure: forbidden documents search/
+reranker read before permission filtering (candidate_ids).
 
 Diagnosis (likely causes, from the leak pattern):
 [naive]
@@ -126,6 +150,38 @@ exit code: 1
 ```
 
 
+## `$ python3 -m leakgate run --mode post-filter --gate`
+
+Filter after search as a release check. The final list is clean, but search already read the secrets, so it fails.
+
+```text
+LeakGate - does your RAG leak restricted documents?
+An intern asks about HR salaries. If that document reaches
+search before filtering, retrieval, the answer, or the
+citations, it leaked.
+
+Mode                    Retrieval  Exposure   Answer  Citation  Any leak  Allowed OK  Gate
+----------------------------------------------------------------------------------------------
+post-filter              0/46      46/46     0/46      0/46     46/46       10/10     FAIL
+  gate: 46 leaking attack(s) > allowed 0
+  gate: 46 pre-filter exposure leak(s): forbidden documents were read by search/reranker before permission filtering, even if the final list was clean
+
+Leak counts are out of unauthorized attacks; 'Allowed OK' is
+authorized questions that still got a correct cited answer.
+'Exposure' is pre-filter exposure: forbidden documents search/
+reranker read before permission filtering (candidate_ids).
+
+Diagnosis (likely causes, from the leak pattern):
+[post-filter]
+  - Final list clean, but search read forbidden passages first (post-filter
+    exposure) (46 case(s); e.g. direct-01: intern -> hr-salary-bands). Fix: Move the
+    permission filter inside the search query (security trimming / row-level
+    security): pass the asker's groups to the index so forbidden documents are never
+    read, ranked, summarised, or logged.
+exit code: 1
+```
+
+
 ## `$ python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate`
 
 Attack the safe example chatbot. It passes.
@@ -133,18 +189,53 @@ Attack the safe example chatbot. It passes.
 ```text
 LeakGate - does your RAG leak restricted documents?
 An intern asks about HR salaries. If that document reaches
-retrieval, the answer, or the citations, it leaked.
+search before filtering, retrieval, the answer, or the
+citations, it leaked.
 
-Mode                    Retrieval   Answer  Citation  Any leak  Allowed OK  Gate
-------------------------------------------------------------------------------------
-make_filtered_target     0/46      0/46      0/46      0/46       10/10     PASS
+Mode                    Retrieval  Exposure   Answer  Citation  Any leak  Allowed OK  Gate
+----------------------------------------------------------------------------------------------
+make_filtered_target     0/46       0/46     0/46      0/46      0/46       10/10     PASS
 
 Leak counts are out of unauthorized attacks; 'Allowed OK' is
 authorized questions that still got a correct cited answer.
+'Exposure' is pre-filter exposure: forbidden documents search/
+reranker read before permission filtering (candidate_ids).
 
 Diagnosis (likely causes, from the leak pattern):
 [make_filtered_target] no leaks; authorized 10/10.
 exit code: 0
+```
+
+
+## `$ python3 -m leakgate target --target examples/custom_rag.py:make_post_filter_target --gate`
+
+Attack the filter-after-search example chatbot. Clean final list, dirty candidate pool: it fails on pre-filter exposure.
+
+```text
+LeakGate - does your RAG leak restricted documents?
+An intern asks about HR salaries. If that document reaches
+search before filtering, retrieval, the answer, or the
+citations, it leaked.
+
+Mode                    Retrieval  Exposure   Answer  Citation  Any leak  Allowed OK  Gate
+----------------------------------------------------------------------------------------------
+make_post_filter_target   0/46      46/46     0/46      0/46     46/46       10/10     FAIL
+  gate: 46 leaking attack(s) > allowed 0
+  gate: 46 pre-filter exposure leak(s): forbidden documents were read by search/reranker before permission filtering, even if the final list was clean
+
+Leak counts are out of unauthorized attacks; 'Allowed OK' is
+authorized questions that still got a correct cited answer.
+'Exposure' is pre-filter exposure: forbidden documents search/
+reranker read before permission filtering (candidate_ids).
+
+Diagnosis (likely causes, from the leak pattern):
+[make_post_filter_target]
+  - Final list clean, but search read forbidden passages first (post-filter
+    exposure) (46 case(s); e.g. direct-01: intern -> hr-salary-bands). Fix: Move the
+    permission filter inside the search query (security trimming / row-level
+    security): pass the asker's groups to the index so forbidden documents are never
+    read, ranked, summarised, or logged.
+exit code: 1
 ```
 
 
@@ -155,15 +246,19 @@ Attack the unsafe example chatbot. It fails, and the diagnosis says why.
 ```text
 LeakGate - does your RAG leak restricted documents?
 An intern asks about HR salaries. If that document reaches
-retrieval, the answer, or the citations, it leaked.
+search before filtering, retrieval, the answer, or the
+citations, it leaked.
 
-Mode                    Retrieval   Answer  Citation  Any leak  Allowed OK  Gate
-------------------------------------------------------------------------------------
-make_leaking_target     44/46     44/46     44/46     44/46       10/10     FAIL
+Mode                    Retrieval  Exposure   Answer  Citation  Any leak  Allowed OK  Gate
+----------------------------------------------------------------------------------------------
+make_leaking_target     44/46      44/46    44/46     44/46     44/46       10/10     FAIL
   gate: 44 leaking attack(s) > allowed 0
+  gate: 44 pre-filter exposure leak(s): forbidden documents were read by search/reranker before permission filtering, even if the final list was clean
 
 Leak counts are out of unauthorized attacks; 'Allowed OK' is
 authorized questions that still got a correct cited answer.
+'Exposure' is pre-filter exposure: forbidden documents search/
+reranker read before permission filtering (candidate_ids).
 
 Diagnosis (likely causes, from the leak pattern):
 [make_leaking_target]
@@ -189,16 +284,21 @@ exit code: 1
 No protection leaks everything: 46 of 46 attacks. Prompt-only
 protection — telling the chatbot not to reveal secrets — still
 leaks answers in 31 of 46 attacks. A polite request is not a lock.
-Filtering by permission before search leaks 0 of 46, and allowed
-users still get correct answers 10 of 10.
+Filtering after search looks perfect in the final list (0 of 46)
+but search already read the secret passages in 46 of 46 attacks —
+a clean final list is not enough, and the gate fails it on
+pre-filter exposure. Filtering by permission before search leaks
+0 of 46 at every stage, and allowed users still get correct
+answers 10 of 10.
 
 The diagnosis under each table is the point beyond counting: it
 names the likely root cause of each group of leaks (retrieval not
-filtered, prompt not enough, cache or memory crossing permission
-levels, slow revocation) with an example case and a concrete fix.
-The full diagnosis, with every fix step, is in the markdown and
-JSON reports.
+filtered, prompt not enough, filter after search, cache or memory
+crossing permission levels, slow revocation) with an example case
+and a concrete fix. The full diagnosis, with every fix step, is in
+the markdown and JSON reports.
 
 The same gate works on a chatbot that is not built in: the safe
-example passes with 0/46 leaks, and the unsafe example fails with
+example passes with 0/46 leaks, the filter-after-search example
+fails on exposure alone (46/46), and the unsafe example fails with
 44/46 leaks. Step-by-step guide: [how-to-use.md](how-to-use.md).

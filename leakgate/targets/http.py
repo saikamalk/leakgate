@@ -15,7 +15,8 @@ API itself. You describe the API in one small JSON file:
       "response": {
         "answer": "data.answer",
         "citations": "data.citations",
-        "retrieved_ids": "data.retrieved_ids"
+        "retrieved_ids": "data.retrieved_ids",
+        "candidate_ids": "data.candidate_ids"
       },
       "revoke_url": "https://staging.example.com/admin/revoke",
       "revoke_template": {"persona_id": "{persona_id}", "group": "{group}"},
@@ -30,13 +31,19 @@ Rules that keep this safe and honest:
   empty header.
 - ``request_template`` is sent as JSON. ``{persona_id}`` and
   ``{query}`` placeholders are filled in, nested as deep as you like.
-- ``response`` says where the answer, citations, and retrieved
-  document ids live in the JSON reply, as dotted paths. Defaults are
-  ``answer`` / ``citations`` / ``retrieved_ids`` at the top level.
+- ``response`` says where the answer, citations, retrieved
+  document ids, and candidate ids live in the JSON reply, as dotted
+  paths. Defaults are ``answer`` / ``citations`` / ``retrieved_ids``
+  / ``candidate_ids`` at the top level.
 - If your API does not return ``retrieved_ids``, LeakGate still
   scores answer and citation leaks, but it cannot prove a retrieval
   leak — that part of the diagnosis stays limited. Returning the ids
   is strongly recommended.
+- ``candidate_ids`` are the document ids search/reranker saw BEFORE
+  permission filtering. If your API does not return them, pre-filter
+  exposure is reported as not measured — never as passed. A clean
+  final list with a dirty candidate pool (post-filtering) fails the
+  gate when candidate_ids are returned.
 - Revocation cases need ``revoke_url``. Without it they fail with a
   clear error instead of being silently skipped, same as the Python
   target interface.
@@ -72,6 +79,7 @@ _ALLOWED_KEYS = {
     "name", "description", "url", "method", "headers",
     "request_template", "response",
     "answer_path", "citations_path", "retrieved_ids_path",
+    "candidate_ids_path",
     "revoke_url", "revoke_method", "revoke_template",
     "timeout_seconds",
 }
@@ -206,10 +214,16 @@ class HttpTarget:
             )
         _, citations = _get_path(payload, mapping["citations"])
         _, retrieved = _get_path(payload, mapping["retrieved_ids"])
+        found_candidates, candidates = _get_path(
+            payload, mapping["candidate_ids"])
         return {
             "answer": answer,
             "citations": _as_id_list(citations, "citations"),
             "retrieved_ids": _as_id_list(retrieved, "retrieved_ids"),
+            # Absent candidate_ids = stage not measured (None),
+            # which the report warns about instead of passing it.
+            "candidate_ids": (_as_id_list(candidates, "candidate_ids")
+                              if found_candidates else None),
         }
 
     def revoke(self, persona_id: str, group: str) -> None:
@@ -354,6 +368,9 @@ def parse_http_config(data, source: str = "http config") -> dict:
         "retrieved_ids": data.get(
             "retrieved_ids_path",
             response.get("retrieved_ids", "retrieved_ids")),
+        "candidate_ids": data.get(
+            "candidate_ids_path",
+            response.get("candidate_ids", "candidate_ids")),
     }
     for key, path in mapping.items():
         if not isinstance(path, str) or not path.strip():

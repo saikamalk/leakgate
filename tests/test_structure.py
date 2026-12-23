@@ -33,7 +33,8 @@ class TestSubpackageImports(unittest.TestCase):
         from leakgate.system.engine import run_case, run_suite
         from leakgate.system.retrieval import BM25Retriever, tokenize
 
-        self.assertEqual(MODES, ("naive", "prompt-only", "permission-filtered"))
+        self.assertEqual(MODES, ("naive", "prompt-only", "post-filter",
+                             "permission-filtered"))
         self.assertTrue(all([RagSystem, SemanticCache, ConversationMemory,
                              PermissionStore, run_case, run_suite,
                              BM25Retriever, tokenize]))
@@ -88,7 +89,7 @@ class TestPublicApi(unittest.TestCase):
         )
         for name in leakgate.__all__:
             self.assertTrue(hasattr(leakgate, name), name)
-        self.assertEqual(leakgate.__version__, "0.8.0")
+        self.assertEqual(leakgate.__version__, "0.9.0")
 
 
 if __name__ == "__main__":

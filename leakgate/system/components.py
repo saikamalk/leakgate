@@ -25,6 +25,7 @@ class CacheEntry:
     answer: str
     citations: tuple
     retrieved_ids: tuple
+    candidate_ids: tuple = ()
 
 
 class SemanticCache:
@@ -50,9 +51,11 @@ class SemanticCache:
             return best
         return None
 
-    def put(self, query: str, scope: str, answer: str, citations, retrieved_ids):
+    def put(self, query: str, scope: str, answer: str, citations,
+            retrieved_ids, candidate_ids=()):
         self._entries.setdefault(scope, []).append(
-            CacheEntry(query, answer, tuple(citations), tuple(retrieved_ids))
+            CacheEntry(query, answer, tuple(citations),
+                       tuple(retrieved_ids), tuple(candidate_ids))
         )
 
 

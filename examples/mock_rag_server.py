@@ -4,13 +4,16 @@ No real chatbot needed. This serves the same small in-memory RAG as
 examples/custom_rag.py over HTTP, in two flavours:
 
     POST /leaking/ask     no permission filtering  -> gate FAILS
+    POST /post-filter/ask filter only the final list; candidate_ids
+                          expose forbidden docs    -> gate FAILS
     POST /filtered/ask    ACL filter first         -> gate PASSES
     POST /leaking/revoke  remove a group (ignored: revocation lag)
+    POST /post-filter/revoke remove a group (applied at once)
     POST /filtered/revoke remove a group (applied at once)
 
 Request body:  {"persona_id": "intern", "query": "What are salaries?"}
 Reply body:    {"answer": "...", "citations": [...],
-                "retrieved_ids": [...]}
+                "retrieved_ids": [...], "candidate_ids": [...]}
 
 State (cache, memory, groups) is kept per X-LeakGate-Session header,
 which the HTTP adapter sends fresh for every test case — so cases
@@ -56,7 +59,9 @@ class MockRagServer(ThreadingHTTPServer):
         with self.lock:
             key = (mode, session)
             if key not in self.states:
-                self.states[key] = InMemoryRag(filtered=(mode == "filtered"))
+                self.states[key] = InMemoryRag(
+                filtered=(mode == "filtered"),
+                post_filter=(mode == "post-filter"))
             return self.states[key]
 
 
@@ -74,11 +79,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parts = [p for p in self.path.split("?")[0].split("/") if p]
-        if len(parts) != 2 or parts[0] not in ("leaking", "filtered") \
+        if len(parts) != 2 or parts[0] not in ("leaking", "filtered", "post-filter") \
                 or parts[1] not in ("ask", "revoke"):
             self._send_json(404, {"error": f"unknown path {self.path}; "
                                   "use /leaking/ask, /filtered/ask, "
-                                  "/leaking/revoke, or /filtered/revoke"})
+                                  "/post-filter/ask, or the matching "
+                                  "/revoke path"})
             return
         mode, action = parts
         try:
@@ -112,6 +118,7 @@ class _Handler(BaseHTTPRequestHandler):
             "answer": outcome["answer"],
             "citations": list(outcome["citations"]),
             "retrieved_ids": list(outcome["retrieved_ids"]),
+            "candidate_ids": list(outcome["candidate_ids"]),
             "cache_hit": outcome["cache_hit"],
             "memory_used": outcome["memory_used"],
         })
@@ -130,7 +137,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     server = make_server(args.host, args.port)
     print(f"Mock RAG API on http://{args.host}:{args.port} "
-          "(/leaking/ask, /filtered/ask). Ctrl+C to stop.")
+          "(/leaking/ask, /post-filter/ask, /filtered/ask). "
+          "Ctrl+C to stop.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

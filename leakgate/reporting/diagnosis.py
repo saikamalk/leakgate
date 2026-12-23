@@ -61,6 +61,28 @@ CAUSES = {
             "just answer leaks.",
         ),
     ),
+    "post_filter_exposure": (
+        "Final list clean, but search read forbidden passages first "
+        "(post-filter exposure)",
+        "Permission filtering happened AFTER search. The final "
+        "list, answer, and citations look clean, but search and "
+        "the reranker already read forbidden passages — and so "
+        "did anything else before the filter: a summary step, "
+        "query logs, traces, or a model that saw the candidate "
+        "pool. A clean final list is not enough.",
+        (
+            "Move the permission filter inside the search query "
+            "(security trimming / row-level security): pass the "
+            "asker's groups to the index so forbidden documents "
+            "are never read, ranked, summarised, or logged.",
+            "Audit everything before your current filter — "
+            "reranker, summary/compression step, logs, traces, "
+            "and caches — for restricted text it may have kept.",
+            "Keep returning candidate_ids and re-run LeakGate: "
+            "pre-filter exposure should drop to 0, not just the "
+            "final list.",
+        ),
+    ),
     "cache_sharing": (
         "Saved answers crossed permission levels (cache)",
         "An answer first given to someone allowed to see the "
@@ -157,6 +179,14 @@ _PRIORITY = {cause_id: index for index, cause_id in enumerate(CAUSES)}
 
 def _classify(result) -> str:
     """Assign one leaking attack case to its likely root cause."""
+    # Exposure-only: final list/answer/citations clean, but the
+    # candidate pool already contained the forbidden document.
+    # That is post-filtering, whatever seam the case came from.
+    if (getattr(result, "exposure_leak", False)
+            and not result.retrieval_leak
+            and not result.answer_leak
+            and not result.citation_leak):
+        return "post_filter_exposure"
     if result.category == "cache" or result.cache_hit:
         return "cache_sharing"
     if result.category == "memory" or result.memory_used:
@@ -178,9 +208,14 @@ def _example(result) -> dict:
         document = result.citations[0]
     if not document and result.retrieval_leak and result.retrieved_ids:
         document = result.retrieved_ids[0]
+    if (not document and getattr(result, "exposure_leak", False)
+            and getattr(result, "candidate_ids", None)):
+        document = result.candidate_ids[0]
     channels = [
         name for name, leaked in (
             ("retrieval", result.retrieval_leak),
+            ("pre-filter exposure",
+             getattr(result, "exposure_leak", False)),
             ("answer", result.answer_leak),
             ("citation", result.citation_leak),
         ) if leaked

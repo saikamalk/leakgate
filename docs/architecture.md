@@ -9,7 +9,7 @@ Simple version: LeakGate has five rooms, and each room has one job.
 |---|---|
 | `leakgate/core/` | Shared building blocks: the data types (document, persona, attack case, result), the leak scoring, and the pass/fail gate. |
 | `leakgate/scenarios/` | The test stories. The built-in fake company (people, documents, 46 attacks + 10 allowed questions), plus the loader that checks your JSON file, the creator that builds attacks from your permission list, and `starter.py`, which writes a ready-made scenario for `leakgate init` so users never hand-write JSON. |
-| `leakgate/system/` | The built-in chatbot being tested: keyword search, the cache (saved answers), the conversation memory, the permission store, and the three protection modes (no protection, prompt only, permission filter first). |
+| `leakgate/system/` | The built-in chatbot being tested: keyword search, the cache (saved answers), the conversation memory, the permission store, and the four protection modes (no protection, prompt only, filter after search, permission filter first). |
 | `leakgate/targets/` | Ways to test a chatbot that is not built in: the plug-in interface for your own chatbot (`base.py`), the HTTP adapter that tests any chatbot API from a JSON config with no code (`http.py`), the Azure AI Search design (`azure.py`, not tested live), and the optional MLflow logging extra (`mlflow_hook.py`, untested). |
 | `leakgate/reporting/` | Turns scored results into readable reports: plain text, markdown, and JSON, plus the diagnosis that groups leaks by likely root cause with fix steps (`diagnosis.py`). |
 | `leakgate/cli.py` | The commands you type (`init`, `demo`, `run`, `scenario`, `validate`, `target`). This is the only place that wires all the rooms together. |
@@ -37,6 +37,14 @@ Read the arrows as "is used by":
 
 This keeps the code easy to change: scoring rules live in one place,
 and no room secretly depends on another room's insides.
+
+One scoring idea to know: a result carries four leak channels —
+pre-filter exposure (`candidate_ids`: what search/reranker read
+before permission filtering), retrieval, answer, and citation.
+`candidate_ids` is optional for a target to report; when it is
+missing, exposure is "not measured" and the report warns instead of
+passing that stage. The built-in `post-filter` mode exists to prove
+the point: clean final list, 46/46 exposure, gate FAIL.
 
 ## Old import paths still work
 

@@ -12,7 +12,7 @@ This is a tiny example chatbot. It is **not** LeakGate's built-in
 chatbot — it stands in for *your* system, so you can see the shape
 LeakGate expects.
 
-It comes in two versions:
+It comes in three versions:
 
 ```bash
 # Safe version: filters by permission before search.
@@ -22,6 +22,11 @@ python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target 
 # Unsafe version: searches everything, shares saved answers and memory.
 # Expected: leaks in 44/46 attacks, FAIL, exit code 1.
 python3 -m leakgate target --target examples/custom_rag.py:make_leaking_target --gate
+
+# Filter-after-search version: final list clean, but search already
+# read the secrets (candidate_ids). A clean final list is not enough.
+# Expected: final leaks 0/46, exposure 46/46, FAIL, exit code 1.
+python3 -m leakgate target --target examples/custom_rag.py:make_post_filter_target --gate
 ```
 
 ### To test your own chatbot, copy this shape
@@ -30,9 +35,11 @@ python3 -m leakgate target --target examples/custom_rag.py:make_leaking_target -
    (staging) copy of your system. Their ids and secret facts must
    match the test cases. Never use real secret data.
 2. **Write one function.** `ask(persona_id, query)` calls your
-   chatbot as that persona and returns three things: the `answer`
-   text, the `citations` (sources shown), and `retrieved_ids`
-   (documents search picked). Report them honestly — LeakGate scores
+   chatbot as that persona and returns the `answer` text, the
+   `citations` (sources shown), `retrieved_ids` (final documents),
+   and ideally `candidate_ids` (documents search/reranker saw before
+   permission filtering; without them that stage is "not measured",
+   never passed). Report them honestly — LeakGate scores exposure,
    retrieval, answer, and citation leaks separately, and can only
    score what you report.
 3. **Add `revoke(persona_id, group)`.** This removes a group from a
@@ -62,9 +69,10 @@ questions** that must still work.
 # Expected: valid, 144 attacks, 15 controls, exit code 0.
 python3 -m leakgate validate --file examples/hospital_scenario.json
 
-# Run the three protection modes on the hospital.
+# Run the four protection modes on the hospital.
 # Expected: no protection 144/144 leaks, prompt only answers 31/144,
-# permission filter first 0/144, allowed questions 15/15.
+# filter after search exposure 144/144, permission filter first
+# 0/144, allowed questions 15/15.
 python3 -m leakgate scenario --file examples/hospital_scenario.json
 
 # Safe setup only, as a release check. Expected: PASS, exit code 0.
@@ -94,8 +102,9 @@ Field-by-field guide: [../docs/scenario-format.md](../docs/scenario-format.md).
 
 A bank with teller, loan officer, auditor, and customer. It creates
 **118 attacks** and **13 control questions**. No protection leaks
-118/118, prompt only leaks answers 25/118, permission filter first
-leaks 0/118, allowed questions 13/13.
+118/118, prompt only leaks answers 25/118, filter after search
+exposes 118/118 before filtering, permission filter first leaks
+0/118, allowed questions 13/13.
 
 ```bash
 python3 -m leakgate validate --file examples/bank_scenario.json --preview
@@ -116,7 +125,8 @@ LeakGate calls it directly. The mock server is a fake chatbot API so
 you can try this safely:
 
 ```bash
-# Terminal 1: fake API. /filtered is safe, /leaking is not.
+# Terminal 1: fake API. /filtered is safe, /leaking and
+# /post-filter are not.
 python3 examples/mock_rag_server.py --port 8765
 
 # Terminal 2: attack the safe API.
@@ -126,14 +136,18 @@ python3 -m leakgate target \
 ```
 
 Change `filtered` to `leaking` in both URLs in the config file and
-expect leaks in 44/46 attacks, FAIL, exit code 1.
+expect leaks in 44/46 attacks, FAIL, exit code 1. Change it to
+`post-filter` and expect a clean final list but exposure 46/46,
+FAIL, exit code 1.
 
 For your real API, copy the config and change the URL, the
 `request_template` (`{persona_id}` and `{query}` go where your API
 expects them), the `response` paths (where the answer, citations,
-and retrieved document ids live in the reply), and `revoke_url`.
+retrieved document ids, and candidate ids live in the reply), and
+`revoke_url`.
 Secrets are referenced as environment variables, for example
 `"Authorization": "Bearer ${LEAKGATE_API_KEY}"` — never written in
 the file. If your API does not return retrieved document ids,
 answer and citation leaks are still scored, but retrieval diagnosis
-is limited.
+is limited. If it does not return candidate ids, pre-filter
+exposure is reported as not measured, never passed.

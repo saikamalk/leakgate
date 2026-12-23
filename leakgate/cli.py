@@ -79,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--force", action="store_true",
                       help="overwrite the output file if it exists")
 
-    demo = sub.add_parser("demo", help="run all three modes and print the comparison")
+    demo = sub.add_parser("demo", help="run all four modes and print the comparison")
     _add_gate_options(demo)
     demo.add_argument("--output", help="also write a markdown report to this path")
     demo.add_argument("--json-output", help="also write a JSON report to this path")
@@ -334,7 +334,8 @@ def main(argv=None) -> int:
         if args.json_output:
             _write(args.json_output, render_json(report))
             print(f"JSON report written to {args.json_output}")
-        # Demo is a comparison, not a gate: naive/prompt-only are expected
+        # Demo is a comparison, not a gate: naive/prompt-only/post-filter
+        # are expected
         # to fail. Use `run --gate` for CI behaviour.
         return 0
 

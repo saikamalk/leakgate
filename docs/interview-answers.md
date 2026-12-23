@@ -16,7 +16,9 @@ questions, fake company data. See
 > answer, citations, saved answers, chat memory, or slow permission
 > removal. With no protection, it leaked in 46 of 46 attacks. With
 > prompt-only protection, answers still leaked in 31 of 46. With
-> permission filtering before search, it leaked in 0 of 46 — and
+> filtering only after search, the final list was clean but search
+> had already read the secrets in 46 of 46. With permission
+> filtering before search, it leaked in 0 of 46 — and
 > allowed users still got correct answers 10 of 10."
 
 ## Why doesn't a prompt fix this?
@@ -56,6 +58,32 @@ allowed documents needed, appear in logs, and leak through citations
 or "related documents". Also, never mix text with two different
 permissions into one chunk — then the permission list on that chunk
 is lying about part of the text.
+
+## We filter after search — isn't that fine?
+
+Say this first:
+
+> "Your final list is clean, but search already read the secret.
+> A clean final list is not enough."
+
+If they ask for more: post-filtering means search and the reranker
+read forbidden passages, then you remove them from the list you
+show. Everything before that filter saw restricted text: the
+reranker, any summary or compression step, query logs, traces, and
+any model given the candidate pool. It also wastes result slots
+forbidden documents took from allowed ones. In my demo, the
+post-filter mode scores 0/46 on retrieval, answer, and citations —
+it looks perfect — but 46/46 on pre-filter exposure, so the gate
+fails it. LeakGate measures that stage from `candidate_ids`, the
+ids search saw before filtering; if a system will not report them,
+that stage is "not measured", never passed. The fix is security
+trimming: pass the asker's groups into the search query itself
+(row-level security in the index), so forbidden documents are
+never read, ranked, summarised, or logged. A published
+permission-aware RAG study found the same pattern at scale:
+post-filtering kept forbidden documents out of the final list while
+search still read forbidden passages on every question
+(https://www.coreferent.com/work/permission-aware-rag).
 
 ## What are the cache, memory, and revocation problems?
 
@@ -102,7 +130,8 @@ still fails.
 > "Four steps. One: put fake canary documents into a test index, one
 > per permission group — never test with real secret data. Two: run
 > the attacks as each persona through the real search and answer
-> path, scoring search, answer, and citation leaks separately.
+> path, scoring pre-filter exposure, search, answer, and citation
+> leaks separately.
 > Three: make deploys pass this gate, and keep the canary documents
 > in the test index permanently, so every change re-runs the same
 > attacks. Four: add new attacks from real incidents and red-team
@@ -132,7 +161,7 @@ Say these without being pushed. Interviewers trust this.
 - "This idea is not new. Permission-aware chatbots and canary-based
   release checks already exist. My angle is one plug-in tester that
   also covers saved answers, memory, and permission removal, with
-  measured numbers across three protection modes."
+  measured numbers across four protection modes."
 - "MLflow logging is an optional extra that I have not tested yet,
   because MLflow was not installed in the build environment. I
   would not claim MLflow experience from this project."

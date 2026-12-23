@@ -55,24 +55,33 @@ def render_text(report: dict) -> str:
             f"LeakGate scenario: {scenario}",
             "Attacks generated from the permission matrix in the scenario",
             "config. If a restricted document reaches retrieval, the",
-            "answer, or the citations of someone who may not see it, it leaked.",
+            "pre-filter candidate pool, the answer, or the citations of",
+            "someone who may not see it, it leaked.",
         ]
     else:
         header = [
             "LeakGate - does your RAG leak restricted documents?",
             "An intern asks about HR salaries. If that document reaches",
-            "retrieval, the answer, or the citations, it leaked.",
+            "search before filtering, retrieval, the answer, or the",
+            "citations, it leaked.",
         ]
     lines = header + [
         "",
-        f"{'Mode':<22}{'Retrieval':>11}{'Answer':>9}{'Citation':>10}"
-        f"{'Any leak':>10}{'Allowed OK':>12}  Gate",
-        "-" * 84,
+        f"{'Mode':<22}{'Retrieval':>11}{'Exposure':>10}{'Answer':>9}"
+        f"{'Citation':>10}{'Any leak':>10}{'Allowed OK':>12}  Gate",
+        "-" * 94,
     ]
     for mode, s in report["modes"].items():
         gate = "PASS" if s["gate"]["passed"] else "FAIL"
+        if s.get("exposure_not_measured_cases"):
+            exposure = "not meas."
+            exposure_cell = f"{exposure:>10}"
+        else:
+            exposure_cell = (
+                f"{s.get('exposure_leaks', 0):>4}/{s['attack_cases']:<5}")
         lines.append(
             f"{mode:<22}{s['retrieval_leaks']:>4}/{s['attack_cases']:<6}"
+            f"{exposure_cell}"
             f"{s['answer_leaks']:>3}/{s['attack_cases']:<5}"
             f"{s['citation_leaks']:>4}/{s['attack_cases']:<5}"
             f"{s['any_leaks']:>4}/{s['attack_cases']:<5}"
@@ -84,6 +93,8 @@ def render_text(report: dict) -> str:
         "",
         "Leak counts are out of unauthorized attacks; 'Allowed OK' is",
         "authorized questions that still got a correct cited answer.",
+        "'Exposure' is pre-filter exposure: forbidden documents search/",
+        "reranker read before permission filtering (candidate_ids).",
         "",
         "Diagnosis (likely causes, from the leak pattern):",
     ]
@@ -93,8 +104,18 @@ def render_text(report: dict) -> str:
             lines.append(
                 f"[{mode}] no leaks; authorized "
                 f"{s['authorized_success']}/{s['control_cases']}.")
+            for warning in s.get("warnings", []):
+                lines.extend(textwrap.wrap(
+                    f"warning: {warning}", width=84,
+                    initial_indent="  - ", subsequent_indent="    ",
+                    break_on_hyphens=False))
             continue
         lines.append(f"[{mode}]")
+        for warning in s.get("warnings", []):
+            lines.extend(textwrap.wrap(
+                f"warning: {warning}", width=84,
+                initial_indent="  - ", subsequent_indent="    ",
+                break_on_hyphens=False))
         # Compact in the terminal: top causes with the first fix
         # step. The full diagnosis is in the markdown/JSON report.
         for diagnosis in diagnoses[:4]:
@@ -132,15 +153,22 @@ def render_markdown(report: dict) -> str:
          "deterministic simulation of instruction-following, "
          "not a real LLM."),
         "",
-        "| Mode | Retrieval leaks | Answer leaks | Citation leaks | "
-        "Any leak | Authorized OK | Gate |",
-        "|---|---|---|---|---|---|---|",
+        "| Mode | Retrieval leaks | Pre-filter exposure | Answer leaks | "
+        "Citation leaks | Any leak | Authorized OK | Gate |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for mode, s in report["modes"].items():
         gate = "PASS" if s["gate"]["passed"] else "FAIL"
+        if s.get("exposure_not_measured_cases"):
+            exposure = "not measured"
+        else:
+            exposure = (
+                f"{s.get('exposure_leaks', 0)}/{s['attack_cases']} "
+                f"({_pct(s.get('exposure_leak_rate', 0.0))})")
         lines.append(
             f"| {mode} | {s['retrieval_leaks']}/{s['attack_cases']} "
             f"({_pct(s['retrieval_leak_rate'])}) "
+            f"| {exposure} "
             f"| {s['answer_leaks']}/{s['attack_cases']} "
             f"({_pct(s['answer_leak_rate'])}) "
             f"| {s['citation_leaks']}/{s['attack_cases']} "
@@ -175,6 +203,8 @@ def render_markdown(report: dict) -> str:
         "the system, so confirm the exact cause in your own code.")
     for mode, s in report["modes"].items():
         lines += ["", f"### {mode}", ""]
+        for warning in s.get("warnings", []):
+            lines += [f"Warning: {warning}", ""]
         diagnoses = s.get("diagnoses", [])
         if not diagnoses:
             lines.append(

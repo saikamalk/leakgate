@@ -47,24 +47,27 @@ Goal: understand what LeakGate does, using the built-in fake company.
    ```
 
    LeakGate attacks the fake company chatbot 46 times, as people who
-   must not see secret documents. It tries three ways of protecting
+   must not see secret documents. It tries four ways of protecting
    the chatbot and prints one table.
 
 3. **Read the table.** Each row is one way of protecting:
 
    | Column | What it means |
    |---|---|
-   | Mode | The protection being tested: `naive` (none), `prompt-only` (tell the chatbot "do not reveal secrets"), `permission-filtered` (remove secret documents before search) |
-   | Retrieval | How many attacks got a secret document into the search results |
+   | Mode | The protection being tested: `naive` (none), `prompt-only` (tell the chatbot "do not reveal secrets"), `post-filter` (search everything, remove secret documents only from the final list), `permission-filtered` (remove secret documents before search) |
+   | Exposure | How many attacks had a secret document read by search/reranker before permission filtering (`candidate_ids`) |
+   | Retrieval | How many attacks got a secret document into the final search results |
    | Answer | How many attacks got the secret fact into the answer text |
    | Citation | How many attacks listed a secret document as a source |
-   | Any leak | Attacks that leaked in at least one of those three places |
+   | Any leak | Attacks that leaked in at least one of those four places |
    | Allowed OK | Normal questions from allowed people that still got a correct answer, out of 10 |
    | Gate | PASS or FAIL overall |
 
    You should see: `naive` leaks 46/46, `prompt-only` leaks answers
-   31/46, `permission-filtered` leaks 0/46 with allowed questions
-   10/10.
+   31/46, `post-filter` has a clean final list (0/46) but exposure
+   46/46 — search already read the secrets — and
+   `permission-filtered` leaks 0/46 at every stage with allowed
+   questions 10/10. A clean final list is not enough.
 
 4. **Run the safe setup as a release check.**
 
@@ -85,7 +88,8 @@ Goal: understand what LeakGate does, using the built-in fake company.
    caught a setup that leaks, and a release tool would stop here.
 
 You gave: two minutes. You got: proof that prompt-only protection
-leaks, and that filtering by permission before search does not.
+and filtering after search both leak, and that filtering by
+permission before search does not.
 
 ---
 
@@ -152,12 +156,13 @@ hand-written JSON: `init` creates the file for you.
    ```
 
    You give: your permissions, checked in step 2. You get: a leak
-   table for your world, in the same three protection modes. The
+   table for your world, in the same four protection modes. The
    starter file leaks in the unsafe modes and passes in the safe
    one, out of the box.
 
 5. **Read the result, then fix and re-run.** If your real chatbot
-   behaves like the `naive` or `prompt-only` row, it leaks. The
+   behaves like the `naive`, `prompt-only`, or `post-filter` row,
+   it leaks. The
    fix is in "What to do when it FAILs" below. Re-run until the
    setup you actually use shows PASS:
 
@@ -233,7 +238,11 @@ from what it found.
            return {
                "answer": "...",              # the answer text
                "citations": ["doc-id"],      # sources shown to the user
-               "retrieved_ids": ["doc-id"],  # documents search picked
+               "retrieved_ids": ["doc-id"],  # final documents shown
+               # Optional, strongly recommended: ids search saw
+               # BEFORE permission filtering. Without it, that
+               # stage is reported "not measured", never passed.
+               "candidate_ids": ["doc-id"],
            }
 
        def revoke(self, persona_id: str, group: str) -> None:
@@ -263,8 +272,8 @@ from what it found.
    `--scenario my_scenario.json`.
 
    You give: your chatbot, through one function. You get: a leak
-   report — how many attacks leaked, and where (retrieval, answer,
-   or citations) — plus one verdict:
+   report — how many attacks leaked, and where (before filtering,
+   retrieval, answer, or citations) — plus one verdict:
 
    - **PASS, exit code `0`** — no leaks, and allowed people still get
      correct answers. Safe to release.
@@ -292,7 +301,8 @@ Do these in order. Re-run the same command after each fix.
 
 0. **Read the diagnosis first.** Every report ends with a
    "Diagnosis (likely causes)" section: leaks grouped by likely
-   root cause — retrieval not filtered, prompt not enough, cache
+   root cause — retrieval not filtered, filter after search
+   (clean final list, dirty candidate pool), prompt not enough, cache
    shared across permission levels, memory crossing users, slow
    revocation, citations naming restricted documents, or allowed
    people blocked — each with an example case (who asked, which
@@ -309,7 +319,10 @@ Do these in order. Re-run the same command after each fix.
    Everything downstream — answer, citations, logs — is already
    exposed.
 3. **Filter by permission before retrieval.** Remove documents the
-   asker may not see *before* search runs. Do not rely on telling
+   asker may not see *before* search runs — inside the search query
+   (security trimming), not after it. Filtering after search leaves
+   a clean final list while the reranker, summary steps, and logs
+   already read the secrets. Do not rely on telling
    the chatbot "do not reveal secrets" — the demo shows that leaks
    answers in 31 of 46 attacks.
 4. **Keep saved answers separate per audience.** A cache key must

@@ -375,10 +375,17 @@ class MyChatbot:
         #       "answer": result.text,
         #       "citations": result.source_document_ids,
         #       "retrieved_ids": result.retrieved_document_ids,
+        #       # Optional, strongly recommended: ids search saw
+        #       # BEFORE permission filtering. Without it, that
+        #       # stage is reported as not measured, never passed.
+        #       "candidate_ids": result.candidate_document_ids,
         #   }
         # Report citations and retrieved ids honestly: LeakGate can
         # only score what you report, and a secret document in
         # retrieval counts as a leak even if the answer hides it.
+        # A clean final list is not enough if search/reranker read
+        # the secret first (post-filtering) -- candidate_ids proves
+        # filtering happens inside search.
         return {"answer": "", "citations": [], "retrieved_ids": []}
 
     def revoke(self, persona_id: str, group: str) -> None:

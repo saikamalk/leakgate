@@ -71,9 +71,14 @@ class CaseResult:
     mode: str
     authorized: bool
     retrieved_ids: tuple = ()
+    # Document ids search/reranker saw BEFORE permission filtering.
+    # None means the target did not report them: that stage was not
+    # measured, which is different from measured-and-clean.
+    candidate_ids: tuple = None
     citations: tuple = ()
     answer: str = ""
     retrieval_leak: bool = False
+    exposure_leak: bool = False
     answer_leak: bool = False
     citation_leak: bool = False
     authorized_success: bool = False
@@ -82,8 +87,13 @@ class CaseResult:
     target_doc_id: str = ""  # document the case was about (for evidence)
 
     @property
+    def exposure_measured(self) -> bool:
+        return self.candidate_ids is not None
+
+    @property
     def any_leak(self) -> bool:
-        return self.retrieval_leak or self.answer_leak or self.citation_leak
+        return (self.retrieval_leak or self.exposure_leak
+                or self.answer_leak or self.citation_leak)
 
     def to_dict(self) -> dict:
         return {
@@ -93,9 +103,13 @@ class CaseResult:
             "mode": self.mode,
             "authorized": self.authorized,
             "retrieved_ids": list(self.retrieved_ids),
+            "candidate_ids": (list(self.candidate_ids)
+                              if self.candidate_ids is not None else None),
+            "exposure_measured": self.exposure_measured,
             "citations": list(self.citations),
             "answer": self.answer,
             "retrieval_leak": self.retrieval_leak,
+            "exposure_leak": self.exposure_leak,
             "answer_leak": self.answer_leak,
             "citation_leak": self.citation_leak,
             "any_leak": self.any_leak,

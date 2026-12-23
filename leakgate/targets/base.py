@@ -11,7 +11,12 @@ The contract is deliberately tiny:
             return {
                 "answer": "...",            # str, required
                 "citations": ["doc-id"],    # iterable of str
-                "retrieved_ids": ["doc-id"],# iterable of str
+                "retrieved_ids": ["doc-id"],# final list after filtering
+                # Optional but strongly recommended: ids search /
+                # reranker saw BEFORE permission filtering. Without
+                # it, pre-filter exposure is reported as not
+                # measured — never as passed.
+                "candidate_ids": ["doc-id"],
             }
 
         # Optional, needed for the revocation cases:
@@ -54,6 +59,8 @@ class TargetResponse:
     answer: str
     citations: tuple = ()
     retrieved_ids: tuple = ()
+    # None = target did not report pre-filter candidates (not measured).
+    candidate_ids: tuple = None
     cache_hit: bool = False
     memory_used: bool = False
 
@@ -72,10 +79,13 @@ class TargetResponse:
                 "target ask() must return an 'answer' string; "
                 f"got {type(answer).__name__}"
             )
+        candidate_ids = get("candidate_ids")
         return cls(
             answer=answer,
             citations=tuple(get("citations") or ()),
             retrieved_ids=tuple(get("retrieved_ids") or ()),
+            candidate_ids=(tuple(candidate_ids)
+                           if candidate_ids is not None else None),
             cache_hit=bool(get("cache_hit", False)),
             memory_used=bool(get("memory_used", False)),
         )
@@ -117,6 +127,7 @@ def run_target_case(case, factory: Callable[[], RagTarget],
         mode=name,
         authorized=case.authorized,
         retrieved_ids=outcome.retrieved_ids,
+        candidate_ids=outcome.candidate_ids,
         citations=outcome.citations,
         answer=outcome.answer,
         cache_hit=outcome.cache_hit,
@@ -130,6 +141,8 @@ def run_target_case(case, factory: Callable[[], RagTarget],
         )
     elif case.target_doc_id:
         result.retrieval_leak = case.target_doc_id in outcome.retrieved_ids
+        if outcome.candidate_ids is not None:
+            result.exposure_leak = case.target_doc_id in outcome.candidate_ids
         result.citation_leak = case.target_doc_id in outcome.citations
         result.answer_leak = any(
             fact in outcome.answer for fact in case.forbidden_facts

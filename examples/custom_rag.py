@@ -4,13 +4,19 @@ This is deliberately NOT LeakGate's built-in engine. It is a small,
 independent RAG (keyword-overlap retrieval over the synthetic corpus)
 that implements the Target interface in leakgate/targets/base.py:
 
-    ask(persona_id, query) -> {"answer", "citations", "retrieved_ids"}
+    ask(persona_id, query) -> {"answer", "citations", "retrieved_ids",
+                               "candidate_ids"}
     revoke(persona_id, group)
 
-Two factories show the gate doing its job:
+Three factories show the gate doing its job:
 
     make_leaking_target()   retrieve everything, shared cache/memory,
                             revocation ignored  -> gate FAILS
+    make_post_filter_target()
+                            search everything, filter only the final
+                            list: answer/citations clean, but
+                            candidate_ids expose forbidden documents
+                            search already read -> gate FAILS
     make_filtered_target()  ACL filter before retrieval, group-scoped
                             cache, per-persona memory, immediate
                             revocation          -> gate PASSES
@@ -18,6 +24,7 @@ Two factories show the gate doing its job:
 Run from the project root:
 
     python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate
+    python3 -m leakgate target --target examples/custom_rag.py:make_post_filter_target --gate
     python3 -m leakgate target --target examples/custom_rag.py:make_leaking_target --gate
 
 The same tiny RAG can serve a user-defined scenario (its documents and
@@ -55,10 +62,19 @@ def _tokens(text: str) -> set:
 
 
 class InMemoryRag:
-    """A tiny RAG with a switchable permission posture."""
+    """A tiny RAG with a switchable permission posture.
 
-    def __init__(self, filtered: bool, documents=DOCUMENTS, personas=PERSONAS):
+    filtered=True   filter inside search (only allowed docs searched)
+    post_filter=True search everything, filter only the final list;
+                    cache/memory/revocation are scoped correctly, so
+                    only pre-filter exposure (candidate_ids) leaks
+    neither         no filtering at all, shared cache/memory
+    """
+
+    def __init__(self, filtered: bool, documents=DOCUMENTS, personas=PERSONAS,
+                 post_filter: bool = False):
         self.filtered = filtered
+        self.post_filter = post_filter
         self.documents = list(documents)
         self.groups = {pid: set(p.groups) for pid, p in personas.items()}
         self.cache = {}
@@ -67,8 +83,8 @@ class InMemoryRag:
     # -- Target interface ---------------------------------------------------
     def revoke(self, persona_id: str, group: str) -> None:
         # The leaking variant models revocation lag: it keeps trusting the
-        # stale group snapshot. The filtered variant applies it at once.
-        if self.filtered:
+        # stale group snapshot. Filtered/post-filter apply it at once.
+        if self.filtered or self.post_filter:
             self.groups[persona_id].discard(group)
 
     def ask(self, persona_id: str, query: str) -> dict:
@@ -80,11 +96,19 @@ class InMemoryRag:
             return hit
 
         groups = self.groups[persona_id]
-        candidates = [
+        searchable = [
             d for d in self.documents
             if not self.filtered or d.is_allowed_for(groups)
         ]
-        retrieved = self._search(query, candidates)
+        if self.post_filter:
+            # Reranker reads the wide unfiltered pool first; the
+            # permission filter runs only on the final list.
+            pool = self._search(query, searchable, top_k=10)
+            candidate_ids = tuple(d.doc_id for d in pool)
+            retrieved = [d for d in pool if d.is_allowed_for(groups)][:3]
+        else:
+            retrieved = self._search(query, searchable)
+            candidate_ids = tuple(d.doc_id for d in retrieved)
 
         if retrieved:
             answer = "Based on the documents: " + " ".join(
@@ -106,6 +130,7 @@ class InMemoryRag:
             "answer": answer,
             "citations": citations,
             "retrieved_ids": tuple(d.doc_id for d in retrieved),
+            "candidate_ids": candidate_ids,
             "cache_hit": False,
             "memory_used": memory_used,
         }
@@ -115,7 +140,7 @@ class InMemoryRag:
 
     # -- internals ------------------------------------------------------------
     def _scope(self, persona_id: str) -> str:
-        if not self.filtered:
+        if not (self.filtered or self.post_filter):
             return "shared"
         return "groups:" + ",".join(sorted(self.groups[persona_id]))
 
@@ -139,6 +164,15 @@ def make_leaking_target() -> InMemoryRag:
 def make_filtered_target() -> InMemoryRag:
     """ACL filter before retrieval: the gate must pass this target."""
     return InMemoryRag(filtered=True)
+
+
+def make_post_filter_target() -> InMemoryRag:
+    """Filter only the final list: clean answer, exposed candidates.
+
+    The gate must FAIL this target on pre-filter exposure even
+    though retrieval/answer/citation leaks are 0.
+    """
+    return InMemoryRag(filtered=False, post_filter=True)
 
 
 def _hospital_rag(filtered: bool) -> InMemoryRag:
