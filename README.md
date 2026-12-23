@@ -5,7 +5,7 @@
 **LeakGate tests whether a document chatbot keeps secrets from the
 wrong people. If a secret leaks, LeakGate fails the build.**
 
-![Terminal demo: no protection leaks 46/46 and prompt-only leaks answers 31/46, both FAIL; permission filter first leaks 0/46, PASS, followed by the diagnosis with likely causes and fixes](assets/demo.gif)
+![Terminal demo: no protection leaks 46/46, prompt-only leaks answers 31/46, and post-filtering gives a clean final list but 46/46 pre-filter exposure, all FAIL; filtering by permission before search leaks 0/46, PASS, followed by the diagnosis with likely causes and fixes](assets/demo.gif)
 
 ## The story
 
