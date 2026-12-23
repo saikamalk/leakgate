@@ -23,7 +23,7 @@ Words used here, in plain English:
 
 Want the big picture first — where LeakGate sits in a real team's
 laptop, CI, and staging, with a full bank story? Read
-[docs/real-world-example.md](real-world-example.md).
+[real-world-example.md](real-world-example.md).
 
 ---
 
@@ -196,7 +196,9 @@ from what it found.
 
    # Terminal 2: attack it. The example config points at the safe
    # API, so expect 0/46 leaks, PASS, exit code 0. Change "filtered"
-   # to "leaking" in both URLs in the file to see FAIL, exit code 1.
+   # to "leaking" in both URLs in the file to see FAIL, exit code 1,
+   # or to "post-filter" for a clean final list that still fails on
+   # pre-filter exposure (46/46).
    python3 -m leakgate target \
        --http-config examples/http_target.example.json --gate
    ```
@@ -215,9 +217,12 @@ from what it found.
    One honest limit: LeakGate can only prove a **retrieval** leak
    if your API returns the retrieved document ids. If it does not,
    answer and citation leaks are still scored, but that part of the
-   diagnosis stays limited. Returning the ids is strongly
-   recommended. Add `--scenario my_scenario.json` to attack with
-   your own use case from Path 2.
+   diagnosis stays limited. The same goes for `candidate_ids` (ids
+   search saw before permission filtering): without them, pre-filter
+   exposure is reported as **not measured** — never as passed.
+   Returning both is strongly recommended. Add
+   `--scenario my_scenario.json` to attack with your own use case
+   from Path 2.
 
    **Option B: no API — get the starter file, then fill in two
    TODO places.**
@@ -338,16 +343,6 @@ Do these in order. Re-run the same command after each fix.
    A chatbot that refuses everyone has zero leaks and is still a
    failure — LeakGate checks this for you.
 
-## Where to go next
-
-- Every command explained: [commands.md](commands.md)
-- Your own use case file, field by field:
-  [scenario-format.md](scenario-format.md)
-- The two worked examples: [../examples/README.md](../examples/README.md)
-- Honest limits of this tool: the "Honest limits" section in the
-  [README](../README.md)
-
-
 ## Check coverage and preview questions first
 
 Before running your own scenario, do these two steps:
@@ -365,3 +360,12 @@ Add `keywords` (your domain words) and `sample_questions` (your real
 questions) to a document to make attacks sound like your users.
 Sample questions are asked as people who must not see the document,
 and as people who may — both sides are tested.
+
+## Where to go next
+
+- Every command explained: [commands.md](commands.md)
+- Your own use case file, field by field:
+  [scenario-format.md](scenario-format.md)
+- The worked examples: [../examples/README.md](../examples/README.md)
+- Honest limits of this tool: the "Honest limits" section in the
+  [README](../README.md)

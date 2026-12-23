@@ -83,9 +83,14 @@ with extra steps.
    including the planted canary facts. Never use real secret data.
 2. For each persona, run the same 46 attacks through the real Azure
    search, using that persona's filter, then through answer writing.
-3. Score leaks the same way as the demo: retrieval (search results),
-   answer, and citation leaks counted separately. The gate fails on
-   any leak, or if allowed answers drop below 80%.
+3. Score leaks the same way as the demo: pre-filter exposure (what
+   search/reranker read before filtering, from `candidate_ids`),
+   retrieval (final search results), answer, and citation leaks
+   counted separately. With the security filter inside the query,
+   exposure should be zero by construction — that is the point of
+   the design. If the Azure path cannot report candidate ids, that
+   stage is "not measured", never passed. The gate fails on any
+   leak, or if allowed answers drop below 80%.
 4. Keep the canary documents in the test index permanently. Then
    every release re-runs the same attacks against a setup shaped
    like production.

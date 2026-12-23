@@ -2,8 +2,8 @@
 
 This file shows exactly what LeakGate prints for the main demo
 commands. The output below is real, copied from actual runs
-(offline, fake company data). It can also serve as the script for
-a future terminal GIF.
+(offline, fake company data). The terminal GIF at the top of the
+README was rendered from the same demo output.
 
 How to read each table: **Exposure** = secret documents search /
 reranker read before permission filtering (`candidate_ids`).

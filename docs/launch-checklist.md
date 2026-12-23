@@ -26,8 +26,9 @@ happens.** This file is a plan, not permission.
       fail it; example chatbot checks; install check
 - [x] Private repo created: https://github.com/saikamalk/leakgate
       (private, verified)
-- [x] CI green on GitHub for the refactor and scenario commits,
-      Python 3.10/3.11/3.12
+- [x] CI green on GitHub, Python 3.10/3.11/3.12 — latest verified
+      run 51416287305 on commit 5984073 (v0.9.0); everything through
+      v0.9.0 is pushed to the private repo
 - [x] CI badge added to the README
 - [x] Demo transcript from real terminal output:
       [demo-transcript.md](demo-transcript.md)
@@ -35,17 +36,19 @@ happens.** This file is a plan, not permission.
 ## Next step, not done yet
 
 - [x] **Terminal GIF for the README top** — `assets/demo.gif`,
-      rendered from real demo output (unsafe 46/46 FAIL, prompt-only
-      answer 31/46 FAIL, safe 0/46 PASS, then diagnosis), embedded
-      near the top of the README with alt text. Local, not pushed.
+      rendered from real demo output (all four modes: unsafe 46/46
+      FAIL, prompt-only answer 31/46 FAIL, post-filter clean final
+      list but 46/46 pre-filter exposure FAIL, permission-filtered
+      0/46 PASS, then diagnosis), embedded near the top of the
+      README with alt text. Pushed.
 - [ ] Sai reviews the README, how-to-use guide, interview answers,
       and the draft résumé bullet
 
 ## Public launch — each step needs Sai's approval
 
 1. **Make the private repo public.** `saikamalk/leakgate` already
-   exists, private, with CI green. Suggested topics: `rag`, `llm`,
-   `security`, `evaluation`, `rbac`, `acl`, `python`, `ci`.
+   exists, private, with CI green. Set the description and topics
+   from "Naming and reach" below at the same time.
 2. **Re-check CI is green** on the latest commit, right before
    going public.
 3. **Terminal GIF** is already at the top of the README
@@ -71,7 +74,52 @@ happens.** This file is a plan, not permission.
   until Sai says so.
 
 - [x] Coverage hardening (version 0.5.0): 14 attack kinds with wording variants, keywords/sample_questions, coverage report + preview, bank example (118 attacks, filtered 0/118), cross-domain isolation tests, 95 tests passing
-- [x] Setup friction (version 0.6.0, local, not pushed): `leakgate init` creates the scenario (defaults, --interactive questions, --from-folder documents), canaries auto-planted, --with-target starter chatbot file, 105 tests passing
-- [x] Diagnosis layer (version 0.7.0, local, not pushed): leaks grouped by likely root cause (retrieval, prompt, cache, memory, revocation, answer-without-retrieval, citation, over-blocking) with evidence case + fix steps in CLI/markdown/JSON; README "Why not just test manually?"; 114 tests passing
-- [x] HTTP target adapter + terminal GIF (version 0.8.0, local, not pushed): test any RAG API by JSON config (`target --http-config`, env-var secrets, mock server example), `assets/demo.gif` in README, 132 tests passing
-- [x] Pre-filter exposure stage (version 0.9.0, local, not pushed): optional `candidate_ids` scored as exposure leak, gate FAILs on it, missing candidate_ids reported "not measured" (never passed); built-in `post-filter` mode clean final list 0/46 but exposure 46/46 FAIL; diagnosis cause `post_filter_exposure`; HTTP mapping + mock `/post-filter/ask`; `make_post_filter_target` example; 143 tests passing
+- [x] Setup friction (version 0.6.0, pushed): `leakgate init` creates the scenario (defaults, --interactive questions, --from-folder documents), canaries auto-planted, --with-target starter chatbot file, 105 tests passing
+- [x] Diagnosis layer (version 0.7.0, pushed): leaks grouped by likely root cause (retrieval, prompt, cache, memory, revocation, answer-without-retrieval, citation, over-blocking) with evidence case + fix steps in CLI/markdown/JSON; README "Why not just test manually?"; 114 tests passing
+- [x] HTTP target adapter + terminal GIF (version 0.8.0, pushed): test any RAG API by JSON config (`target --http-config`, env-var secrets, mock server example), `assets/demo.gif` in README, 132 tests passing
+- [x] Pre-filter exposure stage (version 0.9.0, pushed): optional `candidate_ids` scored as exposure leak, gate FAILs on it, missing candidate_ids reported "not measured" (never passed); built-in `post-filter` mode clean final list 0/46 but exposure 46/46 FAIL; diagnosis cause `post_filter_exposure`; HTTP mapping + mock `/post-filter/ask`; `make_post_filter_target` example; 143 tests passing
+
+## Naming and reach — proposal, nothing renamed
+
+Sai asked whether the repo name, title, and description should
+change for reach. Proposal only; **do not rename anything without
+Sai's explicit approval.**
+
+**Keep the repo name `leakgate`.** It matches the Python package and
+the `leakgate` CLI command, it is short and searchable as a brand,
+and renaming would break every existing link (CI badge, clone URLs,
+docs, any shared links) for no clear gain. Reach should come from
+the description, topics, and README title — the text search engines
+and GitHub search actually index — not from the repo slug.
+
+**Proposed GitHub description** (set when going public; 350
+characters max, keyword-rich):
+
+> Permission-aware RAG leakage tester: attacks your document chatbot
+> as the wrong users and fails the CI build if restricted documents
+> leak through retrieval, citations, cache, memory, revocation lag,
+> or post-filter exposure. ACL/RBAC security testing for LLM apps.
+
+**Proposed topics:** `rag`, `llm`, `llm-security`, `ai-security`,
+`rbac`, `acl`, `access-control`, `security-testing`, `evaluation`,
+`red-teaming`, `prompt-injection`, `python`, `ci`, `chatbot`,
+`information-retrieval`.
+
+**README title/subtitle options** (current title first):
+
+1. `LeakGate — permission-aware RAG leakage tester` (current)
+2. `LeakGate — does your company chatbot leak secret documents?`
+3. `LeakGate — ACL/RBAC leakage testing for RAG chatbots, as a CI gate`
+
+Option 1 keeps the searchable keywords in the title; option 2 is
+the plain-English hook for non-specialists. The one-line promise
+under the title already carries both.
+
+**Social preview text** (GitHub Settings → Social preview, and any
+launch post): "Your chatbot searches every document and hopes the
+model behaves. LeakGate attacks it as the intern, the contractor,
+and the customer — and fails the build if a restricted document
+leaks through search, citations, cache, memory, or slow permission
+removal. Prompt-only protection leaked answers in 31/46 attacks.
+Filtering after search still exposed 46/46. Permission filtering
+before search: 0/46."

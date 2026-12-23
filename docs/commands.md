@@ -3,8 +3,8 @@
 This file lists every LeakGate command, what it does, and what result
 you should expect.
 
-**Do you need all of these? No.** Most people need only the four
-quickstart commands in the [README](../README.md). For step-by-step
+**Do you need all of these? No.** Most people need only the
+"Start in 1 minute" commands in the [README](../README.md). For step-by-step
 paths, see [how-to-use.md](how-to-use.md). This file is the
 reference for when you want more: your own use case, your own
 chatbot, or a report file.
@@ -267,6 +267,23 @@ exits `1`.
 Safety rule: test with fake canary documents in a test system. Never
 test with real secret data.
 
+### The bank example — check coverage, then run
+
+`python3 -m leakgate validate --file examples/bank_scenario.json --preview`
+
+Checks the bank example, prints the coverage summary (pairs covered,
+cases dropped by limits, zero-coverage notes), then prints every
+generated question grouped by kind. Use this to eyeball that wording
+matches your domain before running. Expected: bank is valid, 118
+attacks, 13 controls, dropped by caps: 0, exit code `0`.
+
+### `python3 -m leakgate scenario --file examples/bank_scenario.json`
+
+Runs the four protection modes on the bank example. Expected: no
+protection leaks 118/118, prompt only leaks answers 25/118, filter
+after search exposes 118/118 before filtering, permission filter
+first leaks 0/118, allowed questions 13/13.
+
 ## 5. Run the tests
 
 ### `python3 -m unittest discover -s tests`
@@ -281,6 +298,7 @@ Expected: `Ran 143 tests` and `OK`, exit code `0`.
 ```bash
 python3 -m leakgate --help
 python3 -m leakgate init --help
+python3 -m leakgate demo --help
 python3 -m leakgate run --help
 python3 -m leakgate scenario --help
 python3 -m leakgate validate --help
@@ -295,19 +313,3 @@ same options in plain words.
 `pip install -e .` installs a `leakgate` command, so
 `leakgate demo` works instead of `python3 -m leakgate demo`. Same
 behaviour, same exit codes. Not required.
-
-
-### `python3 -m leakgate validate --file examples/bank_scenario.json --preview`
-
-Checks the bank example, prints the coverage summary (pairs covered,
-cases dropped by limits, zero-coverage notes), then prints every
-generated question grouped by kind. Use this to eyeball that wording
-matches your domain before running. Expected: bank is valid, 118
-attacks, 13 controls, dropped by caps: 0, exit code `0`.
-
-### `python3 -m leakgate scenario --file examples/bank_scenario.json`
-
-Runs the four protection modes on the bank example. Expected: no
-protection leaks 118/118, prompt only leaks answers 25/118, filter
-after search exposes 118/118 before filtering, permission filter
-first leaks 0/118, allowed questions 13/13.

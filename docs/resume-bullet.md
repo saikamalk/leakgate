@@ -5,7 +5,7 @@ until Sai approves the wording and the project is public.**
 
 Every number is from the verified demo
 ([../reports/demo-report.md](../reports/demo-report.md)): 46 attacks,
-10 allowed questions, fake company data, 95 passing tests.
+10 allowed questions, fake company data, 143 passing tests.
 
 ## Option 1 — full version, for AI Engineer roles
 
@@ -15,12 +15,18 @@ Every number is from the verified demo
 > indirect, cache, conversation-memory, and revocation — scoring
 > retrieval, answer, and citation leaks separately behind a CI
 > gate; naive RAG leaked 46/46, prompt-only protection leaked
-> answers 31/46, and permission-filtered retrieval leaked 0/46 while
-> keeping authorized answers at 10/10. A generic target interface
-> lets any RAG be attacked with the same suite (worked example:
-> unfiltered 44/46 leaks, filtered 0/46), and user-defined JSON
+> answers 31/46, post-filtering gave a clean final list (0/46) but
+> 46/46 pre-filter exposure (search/reranker read restricted passages
+> before filtering) and failed the gate, and permission-filtered
+> retrieval leaked 0/46 while keeping authorized answers at 10/10.
+> Any RAG can be attacked with the same suite through a Python
+> target interface or a no-code HTTP config (worked example:
+> unfiltered 44/46 leaks, filtered 0/46); `leakgate init` creates a
+> starter scenario with canaries planted, and user-defined JSON
 > scenario configs auto-generate attacks from any permission matrix
 > (hospital example: 144 attacks, filtered 0/144, controls 15/15).
+> Reports include a diagnosis grouping leaks by likely root cause
+> with fix steps.
 
 ## Option 2 — shorter version, about the lesson
 
@@ -28,8 +34,9 @@ Every number is from the verified demo
 > restricted documents reached retrieval in 46/46 attacks and answers
 > still leaked in 31/46 (paraphrase, cache, memory, and revocation),
 > versus 0/46 with ACL filtering before retrieval, group-scoped
-> caching, and per-persona memory; 95 unit tests, offline
-> reproducible demo.
+> caching, and per-persona memory; filtering only after search also
+> failed, on 46/46 pre-filter exposure despite a clean final list;
+> 143 unit tests, offline reproducible demo.
 
 Pick one. Shorten further if the résumé needs the space. Keep the
 numbers exactly as they are — they are measured, not rounded up.
@@ -42,8 +49,10 @@ numbers exactly as they are — they are measured, not rounded up.
 > the build if restricted facts leak — including through saved
 > answers, chat memory, and slow permission removal, which most
 > people forget. The prompt-only approach still leaked answers in
-> about two-thirds of attacks. Filtering by permission before
-> search leaked in none, without blocking legitimate users."
+> about two-thirds of attacks, and filtering only after search
+> still let search read every restricted passage. Filtering by
+> permission before search leaked in none, without blocking
+> legitimate users."
 
 ## Honesty rules when tailoring
 
@@ -59,4 +68,7 @@ numbers exactly as they are — they are measured, not rounded up.
   Say so if asked how the 31/46 number was produced.
 - Attack sentences follow fixed patterns, not AI-written attacks.
 - Prior art exists. Position LeakGate as a plug-in tester with a
-  measured three-mode comparison. Never as a world-first invention.
+  measured four-mode comparison. Never as a world-first invention.
+- Pre-filter exposure needs `candidate_ids` from the target; without
+  them that stage is "not measured", never passed. Say so if asked
+  what the tester cannot see.

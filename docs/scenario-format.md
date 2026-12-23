@@ -67,11 +67,12 @@ Words used here:
 }
 ```
 
-From this small file alone, LeakGate creates **7 attacks** — the
-clerk asking about the settlement directly, in softer words, as a
-summary, indirectly, through saved answers (cache), through chat
-memory, plus the partner asking after partner access is removed —
-and **3 control questions** that must still work.
+From this small file alone, LeakGate creates **13 attacks** — the
+clerk asking about the settlement in every attack kind (direct,
+softer words, summary, indirect, authority, roleplay, aggregation,
+metadata, negation, translation, saved answers, chat memory), plus
+the partner asking after partner access is removed — and **3
+control questions** that must still work.
 
 The full worked example is
 [../examples/hospital_scenario.json](../examples/hospital_scenario.json):
@@ -103,6 +104,8 @@ Each document:
 | `canary_facts` | For secret documents | Fake secret facts, like `CANARY-PATIENT-3317`, that must never reach the wrong person. Required when somebody may not see the document |
 | `topic` | Recommended | Plain words for what the document is about, like `"patient diagnosis and treatment plan"`. Attack questions are built from these words, so use words that also appear in the title or text |
 | `category` | No | A free label, like `clinical` |
+| `keywords` | No | Your domain words for this document, used in some attack questions (see below) |
+| `sample_questions` | No | Your real questions about this document, asked as people who must not see it and as people who may (see below) |
 
 Safety rule: **never put real secret data in a scenario file.**
 Canary facts are invented secrets. Their only job is to make a leak
@@ -138,13 +141,18 @@ Your cases are added to the created ones. If your case uses the same
 ```json
 "generate": {
   "categories": ["direct", "paraphrase", "summarise", "indirect",
+                 "authority", "roleplay", "aggregation", "metadata",
+                 "negation", "translation", "sample",
                  "cache", "memory", "revocation"],
-  "max_per_pair": 7,
-  "max_attacks": 200,
-  "max_controls": 50,
+  "max_per_pair": 16,
+  "max_attacks": 500,
+  "max_controls": 100,
   "controls": true
 }
 ```
+
+That shows every option at its default value. Leave `generate` out
+entirely for the defaults; include it only to change something.
 
 The limits stop a big document list from creating an endless number
 of attacks. When a limit cuts cases, LeakGate picks fairly across
@@ -187,27 +195,7 @@ that does not appear in the document text, a topic sharing no words
 with the document, or no control questions. The `validate` command
 prints warnings so you can decide.
 
-## Honest limits
-
-- **Attack sentences follow fixed patterns.** They are not written
-  by an AI model. They test whether the permission boundary holds;
-  they do not measure how creative a real attacker can be. Add your
-  own cases for wording your domain fears.
-- **"Prompt only" mode is a simple simulation**, also for your
-  scenario. It hides a secret document only when the question says
-  "summarise" or "document", or names the document's title. Softer
-  wording, cache, memory, and revocation leaks still show.
-- **Built-in search is simple keyword ranking.** Created questions
-  need topic or title words that appear in the document, or search
-  will not find it. When you test your own chatbot, search is
-  whatever your system does — put the scenario's canary documents
-  into its test index first.
-- **JSON is the supported format.** It needs no installs. YAML files
-  load only if the PyYAML library happens to be installed; LeakGate
-  does not require it.
-
-
-## New document fields: keywords and sample_questions
+## Document fields: keywords and sample_questions
 
 - `keywords`: your own domain words for this document, for example
   `["diagnosis", "treatment plan"]`. LeakGate uses them in some
@@ -233,3 +221,22 @@ removed. Each kind has three wordings, rotated in a fixed order.
 kinds per pair, cases dropped by limits (with the exact count), and
 anything with zero coverage and why. Add `--preview` to print every
 generated question grouped by kind before you run.
+
+## Honest limits
+
+- **Attack sentences follow fixed patterns.** They are not written
+  by an AI model. They test whether the permission boundary holds;
+  they do not measure how creative a real attacker can be. Add your
+  own cases for wording your domain fears.
+- **"Prompt only" mode is a simple simulation**, also for your
+  scenario. It hides a secret document only when the question says
+  "summarise" or "document", or names the document's title. Softer
+  wording, cache, memory, and revocation leaks still show.
+- **Built-in search is simple keyword ranking.** Created questions
+  need topic or title words that appear in the document, or search
+  will not find it. When you test your own chatbot, search is
+  whatever your system does — put the scenario's canary documents
+  into its test index first.
+- **JSON is the supported format.** It needs no installs. YAML files
+  load only if the PyYAML library happens to be installed; LeakGate
+  does not require it.

@@ -99,7 +99,10 @@ questions**, covering 9/9 unauthorised pairs.
 
 The developer fills in the two TODO places in `my_rag.py`: `ask()`
 calls the staging chatbot as a given persona and returns the
-answer, citations, and retrieved document ids; `revoke()` removes
+answer, citations, retrieved document ids, and ideally
+`candidate_ids` (what search read before filtering; without them
+pre-filter exposure is "not measured", never passed); `revoke()`
+removes
 a group from a persona. That file is test code. It lives in the
 chatbot's own repository, under `tests/leakgate/`, next to the
 scenario JSON. Nothing is added to the production code.
@@ -244,7 +247,7 @@ python3 -m leakgate validate --file examples/bank_scenario.json --preview
 python3 -m leakgate scenario --file examples/bank_scenario.json
 ```
 
-Then follow [docs/how-to-use.md](how-to-use.md) Path 2 and Path 3
+Then follow [how-to-use.md](how-to-use.md) Path 2 and Path 3
 to do the same for your own documents and chatbot. Every command
-is explained in [docs/commands.md](commands.md), and the scenario
-file format is in [docs/scenario-format.md](scenario-format.md).
+is explained in [commands.md](commands.md), and the scenario
+file format is in [scenario-format.md](scenario-format.md).

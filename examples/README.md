@@ -60,7 +60,7 @@ prescriptions, billing invoices, the staff roster, and public
 visiting hours. Each document lists who may see it and contains a
 planted canary fact.
 
-LeakGate creates the attacks from that permission list: 75 created
+LeakGate creates the attacks from that permission list: 143 created
 cases + 1 hand-written case = **144 attacks**, plus **15 control
 questions** that must still work.
 
