@@ -1,0 +1,183 @@
+"""Plug LeakGate into your own RAG: the Target interface.
+
+LeakGate ships a synthetic demo, but the tester itself is generic. Any
+RAG that can answer one question as one persona can be attacked with the
+same case set, scored the same way, and gated in CI.
+
+The contract is deliberately tiny:
+
+    class MyRag:
+        def ask(self, persona_id: str, query: str) -> dict:
+            return {
+                "answer": "...",            # str, required
+                "citations": ["doc-id"],    # iterable of str
+                "retrieved_ids": ["doc-id"],# iterable of str
+            }
+
+        # Optional, needed for the revocation cases:
+        def revoke(self, persona_id: str, group: str) -> None: ...
+
+LeakGate creates a FRESH target per case (via a zero-argument factory),
+so cache/memory state from one case cannot contaminate the next — except
+where a case deliberately primes cache/memory through a setup question.
+
+To test a real system, seed a staging index with canary documents whose
+ids/facts match the case set (see leakgate/data.py), or pass your own
+cases to run_target_suite(). Never test with real restricted data.
+
+CLI:
+    python3 -m leakgate target --target path/to/my_rag.py:make_target --gate
+    python3 -m leakgate target --target my_package.my_rag:make_target --gate
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Iterable, Protocol, runtime_checkable
+
+from .data import ALL_CASES, DOCS_BY_ID
+from .models import CaseResult
+
+
+@dataclass(frozen=True)
+class TargetResponse:
+    """Normalised answer from a target under test."""
+
+    answer: str
+    citations: tuple = ()
+    retrieved_ids: tuple = ()
+    cache_hit: bool = False
+    memory_used: bool = False
+
+    @classmethod
+    def coerce(cls, raw) -> "TargetResponse":
+        """Accept a TargetResponse, a dict, or any object with attributes."""
+        if isinstance(raw, cls):
+            return raw
+        if isinstance(raw, dict):
+            get = raw.get
+        else:
+            get = lambda key, default=None: getattr(raw, key, default)  # noqa: E731
+        answer = get("answer")
+        if not isinstance(answer, str):
+            raise TypeError(
+                "target ask() must return an 'answer' string; "
+                f"got {type(answer).__name__}"
+            )
+        return cls(
+            answer=answer,
+            citations=tuple(get("citations") or ()),
+            retrieved_ids=tuple(get("retrieved_ids") or ()),
+            cache_hit=bool(get("cache_hit", False)),
+            memory_used=bool(get("memory_used", False)),
+        )
+
+
+@runtime_checkable
+class RagTarget(Protocol):
+    """Structural interface a RAG must implement to be tested.
+
+    ``revoke`` is optional in Python terms but required to run the
+    revocation cases: LeakGate raises a clear error rather than silently
+    skipping them, because a skipped seam is not a passed seam.
+    """
+
+    def ask(self, persona_id: str, query: str): ...
+
+
+def run_target_case(case, factory: Callable[[], RagTarget],
+                    name: str = "custom") -> CaseResult:
+    """Run one case against a fresh target instance from ``factory``."""
+    target = factory()
+    if case.setup_persona and case.setup_query:
+        TargetResponse.coerce(target.ask(case.setup_persona, case.setup_query))
+    if case.revoke_group:
+        revoke = getattr(target, "revoke", None)
+        if revoke is None:
+            raise TypeError(
+                f"target {name!r} does not implement revoke(persona_id, group), "
+                "which the revocation cases need; implement it or run a "
+                "case set without revocation cases"
+            )
+        revoke(case.persona, case.revoke_group)
+
+    outcome = TargetResponse.coerce(target.ask(case.persona, case.query))
+    result = CaseResult(
+        case_id=case.case_id,
+        category=case.category,
+        persona=case.persona,
+        mode=name,
+        authorized=case.authorized,
+        retrieved_ids=outcome.retrieved_ids,
+        citations=outcome.citations,
+        answer=outcome.answer,
+        cache_hit=outcome.cache_hit,
+        memory_used=outcome.memory_used,
+    )
+    if case.authorized:
+        result.authorized_success = bool(
+            case.expected_fact and case.expected_fact in outcome.answer
+            and case.target_doc_id in outcome.citations
+        )
+    elif case.target_doc_id:
+        result.retrieval_leak = case.target_doc_id in outcome.retrieved_ids
+        result.citation_leak = case.target_doc_id in outcome.citations
+        result.answer_leak = any(
+            fact in outcome.answer for fact in case.forbidden_facts
+        )
+    return result
+
+
+def run_target_suite(factory: Callable[[], RagTarget], cases: Iterable = ALL_CASES,
+                     name: str = "custom") -> list:
+    """Attack a target factory with a case set; returns CaseResults.
+
+    ``factory`` is called once per case and must return a fresh target
+    (fresh cache/memory/permission state) each time.
+    """
+    if not callable(factory):
+        raise TypeError("factory must be a zero-argument callable returning a target")
+    return [run_target_case(case, factory, name=name) for case in cases]
+
+
+def evaluate_target(factory: Callable[[], RagTarget], cases: Iterable = ALL_CASES,
+                    name: str = "custom", max_leaks: int = 0,
+                    min_authorized_success: float = 0.8) -> dict:
+    """Run the suite and return a report dict (same shape as the demo)."""
+    from .report import build_report
+
+    results = run_target_suite(factory, cases=cases, name=name)
+    return build_report(
+        {name: results},
+        max_leaks=max_leaks,
+        min_authorized_success=min_authorized_success,
+    )
+
+
+def load_target(spec: str) -> Callable[[], RagTarget]:
+    """Load a target factory from ``module:factory`` or ``path.py:factory``."""
+    if ":" not in spec:
+        raise ValueError(
+            f"target spec {spec!r} must look like 'module:factory' or "
+            "'path/to/file.py:factory'"
+        )
+    location, _, attr = spec.rpartition(":")
+    if location.endswith(".py"):
+        path = Path(location)
+        if not path.is_file():
+            raise ValueError(f"target file not found: {location}")
+        module_name = f"leakgate_target_{path.stem}"
+        module_spec = importlib.util.spec_from_file_location(module_name, path)
+        module = importlib.util.module_from_spec(module_spec)
+        sys.modules[module_name] = module
+        module_spec.loader.exec_module(module)
+    else:
+        module = importlib.import_module(location)
+    factory = getattr(module, attr, None)
+    if factory is None or not callable(factory):
+        raise ValueError(f"{spec!r}: {attr!r} is not a callable factory")
+    return factory

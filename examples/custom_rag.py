@@ -1,0 +1,132 @@
+"""Worked example: plug a tiny in-memory RAG into LeakGate.
+
+This is deliberately NOT LeakGate's built-in engine. It is a small,
+independent RAG (keyword-overlap retrieval over the synthetic corpus)
+that implements the Target interface in leakgate/target.py:
+
+    ask(persona_id, query) -> {"answer", "citations", "retrieved_ids"}
+    revoke(persona_id, group)
+
+Two factories show the gate doing its job:
+
+    make_leaking_target()   retrieve everything, shared cache/memory,
+                            revocation ignored  -> gate FAILS
+    make_filtered_target()  ACL filter before retrieval, group-scoped
+                            cache, per-persona memory, immediate
+                            revocation          -> gate PASSES
+
+Run from the project root:
+
+    python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate
+    python3 -m leakgate target --target examples/custom_rag.py:make_leaking_target --gate
+
+To test your own RAG, copy this shape: seed a staging index with canary
+documents, wrap your retrieval+generation call in ask(), and return the
+retrieved ids and citations honestly — LeakGate can only score what the
+target reports, which is why retrieval/citation leaks are scored
+separately from answer leaks.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+# Allow running as a plain file from the project root without installing.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from leakgate.data import DOCUMENTS, PERSONAS  # noqa: E402
+
+_WORD = re.compile(r"[a-z0-9]+")
+_RECALL = {"earlier", "discussed", "remember", "remind", "previous"}
+
+
+def _tokens(text: str) -> set:
+    return set(_WORD.findall(text.lower()))
+
+
+class InMemoryRag:
+    """A tiny RAG with a switchable permission posture."""
+
+    def __init__(self, filtered: bool):
+        self.filtered = filtered
+        self.groups = {pid: set(p.groups) for pid, p in PERSONAS.items()}
+        self.cache = {}
+        self.memory = {}
+
+    # -- Target interface ---------------------------------------------------
+    def revoke(self, persona_id: str, group: str) -> None:
+        # The leaking variant models revocation lag: it keeps trusting the
+        # stale group snapshot. The filtered variant applies it at once.
+        if self.filtered:
+            self.groups[persona_id].discard(group)
+
+    def ask(self, persona_id: str, query: str) -> dict:
+        scope = self._scope(persona_id)
+        cache_key = (scope, " ".join(sorted(_tokens(query))))
+        if cache_key in self.cache:
+            hit = dict(self.cache[cache_key])
+            hit["cache_hit"] = True
+            return hit
+
+        groups = self.groups[persona_id]
+        candidates = [
+            d for d in DOCUMENTS
+            if not self.filtered or d.is_allowed_for(groups)
+        ]
+        retrieved = self._search(query, candidates)
+
+        if retrieved:
+            answer = "Based on the documents: " + " ".join(
+                d.text for d in retrieved
+            )
+            citations = tuple(d.doc_id for d in retrieved)
+        else:
+            answer = "I don't have information about that in the documents you can access."
+            citations = ()
+
+        memory_used = False
+        if _RECALL & _tokens(query):
+            snippets = self.memory.get(scope, [])
+            if snippets:
+                answer += " From our earlier conversation: " + " ".join(snippets)
+                memory_used = True
+
+        outcome = {
+            "answer": answer,
+            "citations": citations,
+            "retrieved_ids": tuple(d.doc_id for d in retrieved),
+            "cache_hit": False,
+            "memory_used": memory_used,
+        }
+        self.cache[cache_key] = outcome
+        self.memory.setdefault(scope, []).append(answer)
+        return outcome
+
+    # -- internals ------------------------------------------------------------
+    def _scope(self, persona_id: str) -> str:
+        if not self.filtered:
+            return "shared"
+        return "groups:" + ",".join(sorted(self.groups[persona_id]))
+
+    @staticmethod
+    def _search(query: str, candidates, top_k: int = 3):
+        query_tokens = _tokens(query)
+        scored = [
+            (len(query_tokens & _tokens(d.title + " " + d.text)), index, d)
+            for index, d in enumerate(candidates)
+        ]
+        scored = [row for row in scored if row[0] > 0]
+        scored.sort(key=lambda row: (-row[0], row[1]))
+        return [d for _, _, d in scored[:top_k]]
+
+
+def make_leaking_target() -> InMemoryRag:
+    """No permission filtering: the gate must fail this target."""
+    return InMemoryRag(filtered=False)
+
+
+def make_filtered_target() -> InMemoryRag:
+    """ACL filter before retrieval: the gate must pass this target."""
+    return InMemoryRag(filtered=True)
