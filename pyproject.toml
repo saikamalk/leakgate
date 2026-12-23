@@ -7,7 +7,7 @@ name = "leakgate"
 version = "0.2.0"
 description = "Permission-aware RAG leakage tester: attacks a RAG as different personas and fails the build if restricted facts leak through retrieval, citations, cache, memory, or revocation lag."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Sai Kamal Kumar Kadarla" }]
 dependencies = []

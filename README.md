@@ -179,7 +179,7 @@ examples/          worked example: tiny in-memory RAG as a custom target
 tests/             53 unittest tests
 docs/              Azure design, interview answers, draft résumé bullet,
                    demo transcript, launch checklist
-.github/workflows/ CI: tests + gate pass/fail checks on Python 3.9/3.11/3.12
+.github/workflows/ CI: tests + gate pass/fail checks on Python 3.10/3.11/3.12
 reports/           generated demo report (markdown + JSON)
 ```
 

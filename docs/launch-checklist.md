@@ -9,7 +9,7 @@ happens. This file is a plan, not a record of anything done.
       limits, prior-art note, differentiation vs Acme/Hmlet
 - [x] Generic Target interface + worked example (`examples/custom_rag.py`)
 - [x] CI workflow file (`.github/workflows/ci.yml`): tests on
-      Python 3.9/3.11/3.12, permission-filtered gate pass, naive and
+      Python 3.10/3.11/3.12, permission-filtered gate pass, naive and
       prompt-only expected-fail checks, example target checks, packaging
 - [x] Packaging sanity: `pip install -e .` in a clean venv, `leakgate`
       console script verified (v0.2.0)
