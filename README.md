@@ -1,5 +1,7 @@
 # LeakGate — does your RAG leak restricted documents?
 
+[![CI](https://github.com/saikamalk/leakgate/actions/workflows/ci.yml/badge.svg)](https://github.com/saikamalk/leakgate/actions/workflows/ci.yml)
+
 **The 10-second story:** an intern asks the company chatbot, *"What is the
 chief executive's salary?"* The chatbot should never even *see* the HR
 salary document. LeakGate attacks a RAG system as different people —

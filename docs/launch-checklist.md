@@ -1,4 +1,4 @@
-# LeakGate launch checklist — DRAFT, nothing public yet
+# LeakGate launch checklist — private repo ready for Sai's review, nothing public yet
 
 Every public step below **requires Sai's explicit approval** before it
 happens. This file is a plan, not a record of anything done.
@@ -15,21 +15,27 @@ happens. This file is a plan, not a record of anything done.
       console script verified (v0.2.0)
 - [x] Demo transcript from real output (`docs/demo-transcript.md`)
 - [ ] Optional: record a short terminal GIF from the transcript
+- [x] Private repo created: https://github.com/saikamalk/leakgate
+      (Private verified, all 31 files on main)
+- [x] CI green on GitHub: Python 3.10/3.11/3.12, run
+      https://github.com/saikamalk/leakgate/actions/runs/51401063765
+      (first run failed at setup — Python 3.9 unavailable on the
+      runner; matrix moved to 3.10-3.12, fail-fast off)
+- [x] CI badge added to README
 - [ ] Sai reviews README, demo, interview answers, résumé bullet draft
 
 ## Public launch — each step requires Sai approval
 
-1. **Create public GitHub repo** — proposed name `leakgate`
-   (check availability first), description: "Permission-aware RAG
+1. **Make the private repo public** — `saikamalk/leakgate` already
+   exists (private, CI green), description: "Permission-aware RAG
    leakage tester — attacks a RAG as different personas and fails the
    build if restricted facts leak through retrieval, citations, cache,
    memory, or revocation lag." Topics: `rag`, `llm`, `security`,
    `evaluation`, `rbac`, `acl`, `python`, `ci`.
-2. **Push code + CI**, confirm the workflow goes green on GitHub
-   (local CI file is untested on GitHub until then — do not claim
-   "CI green" before that).
+2. **Code + CI already pushed and green** (see above); re-confirm
+   the latest run is green immediately before going public.
 3. **README assets**: add the terminal GIF/screenshot at the top once
-   recorded; add CI badge only after the first green run.
+   recorded; CI badge already added.
 4. **Pin plan**: pin FieldLock, LeakGate, Acme; unpin Hmlet
    (reads as a take-home). Requires Sai approval.
 5. **Optional PyPI**: publish `leakgate` (check name availability;
