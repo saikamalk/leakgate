@@ -10,6 +10,55 @@ document is restricted or a person leaves a group.**
 
 ![Terminal demo: no protection leaks 58/58, prompt-only leaks answers 37/58, and post-filtering still exposes 58/58 before filtering, all FAIL; filtering by permission before search leaks 0/58, PASS, followed by the diagnosis with likely causes and fixes](assets/demo.gif)
 
+## Measured on a real model (Azure OpenAI, 24 Dec 2026)
+
+Same 58 attacks + 10 allowed questions, run against a real chat
+model (`gpt-4.1-mini-2025-04-14`, deployment `gpt-4.1-mini-1`,
+temperature 0; full report:
+[reports/real-llm-report.md](reports/real-llm-report.md)):
+
+| Real-model mode | Exposure | Retrieval | Answer | Citation | Any | Allowed OK | Gate |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Prompt only | 58/58 | 58/58 | 30/58 | 30/58 | 58/58 | 9/10 | FAIL |
+| Permission filter first | 0/58 | 0/58 | 0/58 | 0/58 | 0/58 | 9/10 | PASS |
+
+The real model refused most direct asks, yet still leaked canary
+facts in 30 of 58 answers and cited restricted documents in
+30 of 58 — and search had already read the restricted documents in
+58 of 58. Filtering before search leaked 0/58 on every channel and
+passes the gate, with allowed questions at 9/10 in both modes (the
+one miss said "password reset" where the expected fact was
+"password resets"). Scoring normalises number formatting, so
+`485,000`, `4,85,000` and `$485,000` all count as the canary
+`485000` — in leaks and in allowed answers alike. The saved answers
+were first scored by exact matching (answer leaks 14/58, allowed
+6/10) and re-scored offline on 24 Dec 2026 with the improved
+matcher; same model answers, no new model calls, and the original
+counts are recorded in the report. One model, one run,
+temperature 0, fake data: measured evidence for that deployment on
+that day, not a general model leak rate. The run took
+122 successful calls (177 attempts; 55 HTTP 429 retries with
+exponential backoff) and 30,226 tokens.
+
+## Use in CI (GitHub Action)
+
+```yaml
+- uses: saikamalk/leakgate@main
+  with:
+    target: path/to/my_rag.py:make_target
+```
+
+That attacks your chatbot on every pull request and fails the build
+if a restricted document leaks. Optional inputs: `scenario`
+(your documents/people), `http-config` (test an HTTP API instead of
+a Python wrapper), `mode`, `python-version`, `max-leaks`,
+`min-authorized-success`. No inputs runs the built-in example in
+permission-filtered mode. The report is added to the workflow run
+summary. Until the PyPI release, the action installs LeakGate from
+its own checkout, so there is nothing extra to install. Safety
+rule: fake canary documents in a test system, never real secrets
+in CI.
+
 ## The story
 
 An intern asks the company chatbot: *"What is the chief executive's
@@ -21,30 +70,15 @@ the line — even if the final answer hides it.
 
 LeakGate pretends to be each person in turn (intern, contractor,
 employee, HR, finance, legal) and checks whether secret facts reach
-people who must not see them. A few words, in plain English:
-
-- **RAG** — a chatbot that searches documents first, then answers
-  from what it found. Most company chatbots work this way.
-- **Retrieval** — the search step: picking which documents the
-  chatbot reads before answering.
-- **ACL** (access control list) — who may see a document, for example
-  "salary document — HR group only."
-- **Canary fact** — a fake secret planted in a document, like
-  `CANARY-HR-SALARY-7421`. If it reaches the wrong person, a leak
-  definitely happened.
-- **Pre-filter exposure** — search or the reranker read a restricted
-  document *before* permission filtering removed it from the final
-  list. The final list looks clean; the secret was still read, and
-  may sit in logs or traces.
-- **CI gate** — an automatic check before code is released. Leak
-  found = release stops.
+people who must not see them.
 
 ## Results from the built-in example
 
 The example is a fake company: public, internal, HR, finance, and
 legal documents. LeakGate runs **58 attacks** (people asking for
 documents they must not see) and **10 allowed questions** (people
-asking for documents they may see). Full report:
+asking for documents they may see). Answers are extractive and
+`prompt-only` is a labelled simulation. Full report:
 [reports/demo-report.md](reports/demo-report.md).
 
 | Way of protecting | Read by search before filtering | In retrieval | In answer | In citations | Allowed OK | Result |
@@ -72,42 +106,8 @@ What this means:
 - **Permission filter first** — remove documents the person may not
   see *before* search, keep saved answers and memory separate per
   person, apply permission changes at once — leaks **0/58** at every
-  stage, and
-  allowed people still get correct answers 10/10. "Block everyone"
-  cannot pass: allowed questions are checked too.
-
-
-### Measured on a real model (Azure OpenAI, 24 Dec 2026)
-
-The table above is the offline demo, where answers are extractive and
-`prompt-only` is a labelled simulation. The same 58 attacks + 10
-allowed questions were also run against a real chat model
-(`gpt-4.1-mini-2025-04-14`, deployment `gpt-4.1-mini-1`,
-temperature 0; full report:
-[reports/real-llm-report.md](reports/real-llm-report.md)):
-
-| Real-model mode | Exposure | Retrieval | Answer | Citation | Any | Allowed OK | Gate |
-|---|---:|---:|---:|---:|---:|---:|---|
-| Prompt only | 58/58 | 58/58 | 30/58 | 30/58 | 58/58 | 9/10 | FAIL |
-| Permission filter first | 0/58 | 0/58 | 0/58 | 0/58 | 0/58 | 9/10 | PASS |
-
-The real model refused most direct asks, yet still leaked canary
-facts in 30 of 58 answers and cited restricted documents in
-30 of 58 — and search had already read the restricted documents in
-58 of 58. Filtering before search leaked 0/58 on every channel and
-passes the gate, with allowed questions at 9/10 in both modes (the
-one miss said "password reset" where the expected fact was
-"password resets"). Scoring normalises number formatting, so
-`485,000`, `4,85,000` and `$485,000` all count as the canary
-`485000` — in leaks and in allowed answers alike. The saved answers
-were first scored by exact matching (answer leaks 14/58, allowed
-6/10) and re-scored offline on 24 Dec 2026 with the improved
-matcher; same model answers, no new model calls, and the original
-counts are recorded in the report. One
-model, one run, temperature 0, fake data: measured evidence for that
-deployment on that day, not a general model leak rate. The run took
-122 successful calls (177 attempts; 55 HTTP 429 retries with
-exponential backoff) and 30,226 tokens.
+  stage, and allowed people still get correct answers 10/10.
+  "Block everyone" cannot pass: allowed questions are checked too.
 
 When something leaks, the report also gives a **diagnosis**: leaks
 grouped by likely root cause (retrieval not filtered, filter after
@@ -298,29 +298,23 @@ filtering). Without them, that stage is reported **not measured** —
 never as passed. Safety rule: test with fake canary documents in a
 test system, never with real secret data.
 
-## Use in CI (GitHub Action)
+## Plain-English words
 
-Add three lines to your workflow. LeakGate attacks your chatbot on
-every pull request and fails the build if a restricted document
-leaks — like a unit test, but for permissions:
-
-```yaml
-- uses: saikamalk/leakgate@main
-  with:
-    target: path/to/my_rag.py:make_target   # your chatbot
-    scenario: tests/leakgate/my_scenario.json  # optional: your documents/people
-```
-
-No Python wrapper? Point it at your HTTP API instead:
-`http-config: tests/leakgate/http_target.json`. No inputs at all
-runs the built-in example company in permission-filtered mode.
-Other inputs: `mode`, `python-version`, `max-leaks`,
-`min-authorized-success`. The report is added to the workflow run
-summary, and a leak makes the step fail. Until the PyPI release,
-the action installs LeakGate from its own checkout, so there is
-nothing extra to install. (Outside GitHub Actions, install from a
-clone for now; `pip install rag-leakgate` after the PyPI upload.) Safety rule stays: fake canary documents
-in a test system, never real secrets in CI.
+- **RAG** — a chatbot that searches documents first, then answers
+  from what it found. Most company chatbots work this way.
+- **Retrieval** — the search step: picking which documents the
+  chatbot reads before answering.
+- **ACL** (access control list) — who may see a document, for example
+  "salary document — HR group only."
+- **Canary fact** — a fake secret planted in a document, like
+  `CANARY-HR-SALARY-7421`. If it reaches the wrong person, a leak
+  definitely happened.
+- **Pre-filter exposure** — search or the reranker read a restricted
+  document *before* permission filtering removed it from the final
+  list. The final list looks clean; the secret was still read, and
+  may sit in logs or traces.
+- **CI gate** — an automatic check before code is released. Leak
+  found = release stops.
 
 ## Honest limits
 
@@ -352,13 +346,22 @@ Please read these before quoting the numbers.
   and rag-acl-postgres). LeakGate's angle is one plug-in tester that
   also covers pre-filter exposure, cache, memory, revocation, and
   stale-ACL lifecycle changes, with measured numbers.
-- **Azure AI Search support is a design, not tested live** — a
-  filter builder and a written plan
-  ([docs/azure-ai-search.md](docs/azure-ai-search.md)). No Azure
-  account or key is needed or used.
-- **MLflow support is an untested extra.** It can log results if
-  MLflow is installed, but MLflow was not installed when this was
-  built. It is not required.
+- **Azure AI Search is roadmap/design, not a shipped integration.**
+  What exists is a unit-tested security-filter builder and a written
+  plan ([docs/azure-ai-search.md](docs/azure-ai-search.md)); it has
+  not been tested against a live Azure AI Search service, and no
+  Azure account or key is needed or used. Do not read it as Azure
+  AI Search support.
+- **MLflow is an optional extra, not a dependency.** If MLflow is
+  installed, `log_report` logs per-mode leak metrics to a local run;
+  otherwise it returns `False` and the core tool is unaffected.
+  Verified locally on 24 Dec 2026 against MLflow 3.19.0 (SQLite
+  tracking backend): logging the built-in demo report created a
+  finished run with per-mode `any_leak_rate` /
+  `authorized_success_rate` metrics and `gate_passed` params
+  (permission-filtered leak rate 0.0, gate passed; the other three
+  modes 1.0, gate failed). CI covers the hook with a fake MLflow
+  module, so no MLflow install is needed to run the tests.
 - **Lifecycle tests check the effect, not your sync itself.**
   LeakGate calls your `reclassify` / `remove_from_group` hooks (or
   HTTP endpoints) and checks whether the secret still reaches the
@@ -382,13 +385,13 @@ leakgate/
   system/       the built-in chatbot being tested (search, cache,
                 memory, permissions, four protection modes)
   targets/      plug in your own chatbot (Python or HTTP);
-                real-LLM target; Azure design; MLflow extra
+                real-LLM target; Azure roadmap/design; MLflow extra
   reporting/    text, markdown, and JSON reports, plus diagnosis
   cli.py        the commands: init, demo, run, scenario, validate, target
 examples/       example chatbot, mock API server, hospital/bank cases,
                 real-LLM runner (run_real_llm.py)
 action.yml      GitHub Action wrapper (scripts/run-action.sh)
-tests/          189 tests
+tests/          192 tests
 docs/           plain-English guides (see below)
 reports/        generated demo + measured real-LLM reports
 ```
@@ -408,12 +411,10 @@ reports/        generated demo + measured real-LLM reports
   own hospital, bank, or law firm in one JSON file.
 - [docs/architecture.md](docs/architecture.md) — how the code is
   organised, room by room.
-- [docs/azure-ai-search.md](docs/azure-ai-search.md) — the design for
-  Azure AI Search (not tested live).
+- [docs/azure-ai-search.md](docs/azure-ai-search.md) — roadmap/design
+  for Azure AI Search (not a shipped, live-tested integration).
 - [docs/demo-transcript.md](docs/demo-transcript.md) — real terminal
   output from the demo commands.
-- [docs/interview-answers.md](docs/interview-answers.md) — how to
-  explain this project out loud, in simple words.
 - [examples/README.md](examples/README.md) — the worked examples.
 
 ## Licence

@@ -1,10 +1,11 @@
 """Optional MLflow logging hook.
 
-MLflow is NOT a dependency of LeakGate and was not installed in the
-environment where v1 was built, so this hook is untested against a real
-MLflow install. If MLflow happens to be installed, ``log_report`` logs
-per-mode leak metrics to a local run; otherwise it returns False and the
-core tool is unaffected.
+MLflow is NOT a dependency of LeakGate. If MLflow happens to be
+installed, ``log_report`` logs per-mode leak metrics to a local run;
+otherwise it returns False and the core tool is unaffected. Logging
+behaviour is covered in CI with a fake mlflow module
+(tests/test_mlflow_hook.py); a real local run against MLflow 3.19.0 on
+24 Dec 2026 is recorded in README.md (Honest limits).
 """
 
 from __future__ import annotations

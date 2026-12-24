@@ -1,12 +1,15 @@
-# Running LeakGate on Azure AI Search — the design
+# Azure AI Search — roadmap / design (not shipped)
 
 This file explains how LeakGate's safest setup would work on Azure
 AI Search, Microsoft's cloud search service.
 
-**Status: design only. This has not been tested live.** No Azure
-account was created, no key was used, and the local demo needs
-neither. Building this for real needs Sai's approval first, because
-Azure resources can cost money.
+**Status: roadmap/design only — not a shipped integration, and not
+tested live.** What exists today is a unit-tested security-filter
+builder (`build_security_filter`) plus this plan. No Azure account
+was created, no key was used, and the local demo needs neither.
+Building this for real needs approval first, because Azure
+resources can cost money. Do not read this page as Azure AI Search
+support.
 
 ## The idea in one line
 
@@ -77,7 +80,7 @@ with extra steps.
 | Revocation (access removed) | Tested as instant vs slow | Removing a group must also clear saved answers and memory, not just future searches. Test the real delay |
 | Citations | Document ids from search | Only cite chunks that passed the filter. Even a citation title can reveal that a secret document exists |
 
-## How LeakGate would plug in
+## Roadmap: how LeakGate would plug in
 
 1. Create a **test** index. Fill it with the fake documents,
    including the planted canary facts. Never use real secret data.

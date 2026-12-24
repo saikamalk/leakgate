@@ -4,3 +4,4 @@ recursive-include examples *.py *.json *.md
 recursive-include scripts *.sh
 global-exclude *.pyc
 prune tests
+exclude docs/interview-answers.md docs/resume-bullet.md docs/linkedin-post-draft.md docs/launch-checklist.md

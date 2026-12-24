@@ -1,4 +1,4 @@
-"""Azure AI Search adapter design (NOT live-tested).
+"""Azure AI Search roadmap/design (NOT shipped, NOT live-tested).
 
 The local demo needs no credentials. This module only builds the
 security-filter expression an Azure AI Search integration would send,
@@ -26,7 +26,7 @@ def build_security_filter(groups) -> str:
 
 
 class AzureAISearchAdapter:
-    """Sketch of the integration point. Deliberately not wired to a live
+    """Roadmap sketch of the integration point. Deliberately not wired to a live
     service: constructing it needs no credentials, and ``search`` refuses
     to run until a real, approved integration is implemented."""
 

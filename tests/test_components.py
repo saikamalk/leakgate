@@ -81,9 +81,10 @@ class TestAzureAdapterDesign(unittest.TestCase):
 
 class TestMlflowHook(unittest.TestCase):
     def test_hook_is_safe_without_mlflow(self):
-        # In the v1 build environment MLflow is not installed; the hook
-        # must report that instead of crashing. If it is installed, we
-        # only assert availability reporting, not a live logging run.
+        # MLflow is optional and not installed in CI; the hook must
+        # report that instead of crashing. Logging behaviour is covered
+        # with a fake mlflow module in tests/test_mlflow_hook.py, and a
+        # real local run is recorded in README.md (Honest limits).
         if not mlflow_available():
             self.assertFalse(log_report({"modes": {}}))
         else:

@@ -292,10 +292,10 @@ first leaks 0/166, allowed questions 13/13.
 
 ### `python3 -m unittest discover -s tests`
 
-Runs LeakGate's own test suite: 189 tests covering scoring, the gate,
+Runs LeakGate's own test suite: 192 tests covering scoring, the gate,
 attack creation, config checking, and the examples.
 
-Expected: `Ran 189 tests` and `OK`, exit code `0`.
+Expected: `Ran 192 tests` and `OK`, exit code `0`.
 
 ## 6. Get help on any command
 
