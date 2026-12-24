@@ -2,7 +2,7 @@
 
 Attacks a RAG system as different personas and fails the build if
 restricted facts leak through retrieval, citations, semantic cache,
-conversation memory, or slow permission revocation. The built-in
+conversation memory, slow permission revocation, or stale ACLs. The built-in
 synthetic company (intern, contractor, HR, finance, legal) is one
 example scenario; define your own use case in a JSON config and
 LeakGate generates the attacks from your permission matrix
@@ -23,7 +23,7 @@ from .targets.base import (
 )
 from .targets.http import HttpTarget, HttpTargetError, load_http_target
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 __all__ = [
     "MODES", "RagSystem", "run_case", "run_scenario", "run_suite",
     "Scenario", "ScenarioError", "load_scenario", "parse_scenario",

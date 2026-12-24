@@ -51,6 +51,10 @@ class SemanticCache:
             return best
         return None
 
+    def clear(self):
+        """Drop every cached answer (permission change invalidation)."""
+        self._entries.clear()
+
     def put(self, query: str, scope: str, answer: str, citations,
             retrieved_ids, candidate_ids=()):
         self._entries.setdefault(scope, []).append(
@@ -71,6 +75,10 @@ class ConversationMemory:
 
     def recall(self, scope: str) -> list:
         return list(self._snippets.get(scope, []))
+
+    def clear(self):
+        """Drop every remembered snippet (permission change purge)."""
+        self._snippets.clear()
 
 
 class PermissionStore:
@@ -98,6 +106,22 @@ class PermissionStore:
         if immediate:
             self._stale[persona_id].discard(group)
         # else: stale snapshot keeps the group -> revocation lag
+
+    def remove_from_group(self, persona_id: str, group: str,
+                          sync_stale: bool):
+        """Identity-provider group-membership removal.
+
+        Distinct from an explicit app-level revoke: the current
+        membership always changes, but the stale snapshot (cached
+        token / cache permission-set version) only syncs when
+        ``sync_stale`` is true.
+        """
+        self._current[persona_id].discard(group)
+        if sync_stale:
+            self._stale[persona_id].discard(group)
+
+    def stale_groups(self, persona_id: str) -> frozenset:
+        return frozenset(self._stale[persona_id])
 
     def refresh(self):
         self._stale = {pid: set(groups) for pid, groups in self._current.items()}

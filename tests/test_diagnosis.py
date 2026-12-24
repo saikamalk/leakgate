@@ -42,7 +42,7 @@ class TestDiagnosisRules(unittest.TestCase):
         self.assertIn("retrieval", example["channels"])
         # Every leaking case is counted exactly once.
         self.assertEqual(
-            sum(d["case_count"] for d in found.values()), 46)
+            sum(d["case_count"] for d in found.values()), 58)
 
     def test_prompt_only_diagnosis_says_prompt_not_enough(self):
         found = causes(diagnose_results(run_suite("prompt-only")))
@@ -80,6 +80,12 @@ class TestDiagnosisRules(unittest.TestCase):
                         "retrieved_ids": []}
 
             def revoke(self, persona_id, group):
+                pass
+
+            def reclassify(self, document_id, allowed_groups):
+                pass
+
+            def remove_from_group(self, persona_id, group):
                 pass
 
         report = evaluate_target(RefuseAll, name="refuse-all")

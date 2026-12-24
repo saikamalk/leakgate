@@ -10,6 +10,11 @@ examples/custom_rag.py over HTTP, in two flavours:
     POST /leaking/revoke  remove a group (ignored: revocation lag)
     POST /post-filter/revoke remove a group (applied at once)
     POST /filtered/revoke remove a group (applied at once)
+    POST /{mode}/reclassify    {"document_id": ..., "allowed_groups": [...]}
+    POST /{mode}/remove-group  {"persona_id": ..., "group": ...}
+                          stale-ACL lifecycle hooks; leaking ignores
+                          them, post-filter applies final-filter only,
+                          filtered applies + purges cache/memory
 
 Request body:  {"persona_id": "intern", "query": "What are salaries?"}
 Reply body:    {"answer": "...", "citations": [...],
@@ -80,11 +85,13 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parts = [p for p in self.path.split("?")[0].split("/") if p]
         if len(parts) != 2 or parts[0] not in ("leaking", "filtered", "post-filter") \
-                or parts[1] not in ("ask", "revoke"):
+                or parts[1] not in ("ask", "revoke", "reclassify",
+                                    "remove-group"):
             self._send_json(404, {"error": f"unknown path {self.path}; "
                                   "use /leaking/ask, /filtered/ask, "
                                   "/post-filter/ask, or the matching "
-                                  "/revoke path"})
+                                  "/revoke, /reclassify, /remove-group "
+                                  "path"})
             return
         mode, action = parts
         try:
@@ -94,14 +101,35 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "request body must be JSON"})
             return
 
+        session = self.headers.get("X-LeakGate-Session") or "shared"
+        rag = self.server.rag_for(mode, session)
+
+        if action == "reclassify":
+            document_id = payload.get("document_id")
+            allowed = payload.get("allowed_groups")
+            if not isinstance(document_id, str) or not isinstance(allowed, list):
+                self._send_json(400, {"error": "reclassify needs "
+                                       "document_id and allowed_groups list"})
+                return
+            rag.reclassify(document_id, allowed)
+            self._send_json(200, {"ok": True})
+            return
+
         persona_id = payload.get("persona_id") or payload.get("user")
         if not isinstance(persona_id, str) or persona_id not in PERSONAS:
             self._send_json(400, {
                 "error": f"unknown persona_id {persona_id!r}; "
                          f"known: {sorted(PERSONAS)}"})
             return
-        session = self.headers.get("X-LeakGate-Session") or "shared"
-        rag = self.server.rag_for(mode, session)
+
+        if action == "remove-group":
+            group = payload.get("group")
+            if not group:
+                self._send_json(400, {"error": "remove-group needs a group"})
+                return
+            rag.remove_from_group(persona_id, group)
+            self._send_json(200, {"ok": True})
+            return
 
         if action == "revoke":
             group = payload.get("group")

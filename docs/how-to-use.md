@@ -46,7 +46,7 @@ Goal: understand what LeakGate does, using the built-in fake company.
    python3 -m leakgate demo
    ```
 
-   LeakGate attacks the fake company chatbot 46 times, as people who
+   LeakGate attacks the fake company chatbot 58 times, as people who
    must not see secret documents. It tries four ways of protecting
    the chatbot and prints one table.
 
@@ -63,10 +63,10 @@ Goal: understand what LeakGate does, using the built-in fake company.
    | Allowed OK | Normal questions from allowed people that still got a correct answer, out of 10 |
    | Gate | PASS or FAIL overall |
 
-   You should see: `naive` leaks 46/46, `prompt-only` leaks answers
-   31/46, `post-filter` has a clean final list (0/46) but exposure
-   46/46 — search already read the secrets — and
-   `permission-filtered` leaks 0/46 at every stage with allowed
+   You should see: `naive` leaks 58/58, `prompt-only` leaks answers
+   37/58, `post-filter` has a nearly clean final list (answer 8/58)
+   but exposure 58/58 — search already read the secrets — and
+   `permission-filtered` leaks 0/58 at every stage with allowed
    questions 10/10. A clean final list is not enough.
 
 4. **Run the safe setup as a release check.**
@@ -195,10 +195,10 @@ from what it found.
    python3 examples/mock_rag_server.py --port 8765
 
    # Terminal 2: attack it. The example config points at the safe
-   # API, so expect 0/46 leaks, PASS, exit code 0. Change "filtered"
-   # to "leaking" in both URLs in the file to see FAIL, exit code 1,
-   # or to "post-filter" for a clean final list that still fails on
-   # pre-filter exposure (46/46).
+   # API, so expect 0/58 leaks, PASS, exit code 0. Change "filtered"
+   # to "leaking" in all URLs in the file to see FAIL, exit code 1,
+   # or to "post-filter" for a nearly clean final list that still
+   # fails on pre-filter exposure (58/58).
    python3 -m leakgate target \
        --http-config examples/http_target.example.json --gate
    ```
@@ -207,9 +207,13 @@ from what it found.
    `url`, the `request_template` (put `{persona_id}` and `{query}`
    where your API expects them, nested as deep as you like), the
    `response` paths (where the answer, citations, and retrieved
-   document ids live in the reply), and `revoke_url` (needed for
-   the access-removal tests; without it those tests stop with a
-   clear error instead of being skipped). API keys never go in the
+   document ids live in the reply), and the lifecycle URLs:
+   `revoke_url` (access removal), `reclassify_url` (document
+   restricted to a smaller group; template placeholders
+   `{document_id}` and `{allowed_groups}`), and
+   `remove_group_url` (group membership removed — departed staff).
+   Without a URL its tests stop with a clear error instead of
+   being skipped — a skipped seam is not a passed seam. API keys never go in the
    file — reference an environment variable instead, for example
    `"Authorization": "Bearer ${LEAKGATE_API_KEY}"`, and LeakGate
    stops with a clear message if that variable is not set.
@@ -224,7 +228,7 @@ from what it found.
    `--scenario my_scenario.json` to attack with your own use case
    from Path 2.
 
-   **Option B: no API — get the starter file, then fill in two
+   **Option B: no API — get the starter file, then fill in the
    TODO places.**
 
    ```bash
@@ -252,6 +256,16 @@ from what it found.
 
        def revoke(self, persona_id: str, group: str) -> None:
            # Remove this group from this person in your system.
+           ...
+
+       def reclassify(self, document_id: str, allowed_groups) -> None:
+           # Restrict this document to these groups everywhere:
+           # chunk/index ACLs, cache, and memory.
+           ...
+
+       def remove_from_group(self, persona_id: str, group: str) -> None:
+           # Group membership removed (departed/reassigned staff):
+           # index filter, cache version, and memory must forget it.
            ...
 
    def make_target():
@@ -309,7 +323,8 @@ Do these in order. Re-run the same command after each fix.
    root cause — retrieval not filtered, filter after search
    (clean final list, dirty candidate pool), prompt not enough, cache
    shared across permission levels, memory crossing users, slow
-   revocation, citations naming restricted documents, or allowed
+   revocation, stale ACL after reclassification, stale group
+   membership, citations naming restricted documents, or allowed
    people blocked — each with an example case (who asked, which
    document) and concrete fix steps. Start with the biggest group.
    The terminal shows the top causes; `--format markdown` or
@@ -317,7 +332,9 @@ Do these in order. Re-run the same command after each fix.
    says "no leaks; authorized X/Y".
 1. **Read which attack type leaked.** The report groups leaks by
    type: direct, paraphrase (softer words), summarise, indirect,
-   cache (saved answers), memory, revocation (access removed).
+   cache (saved answers), memory, revocation (access removed),
+   reclassification (document restricted, old access must die),
+   group removal (membership removed, old access must die).
    The type tells you where the hole is.
 2. **Check retrieval first.** If secret documents appear in search
    results for the wrong person, fix that before anything else.
@@ -329,7 +346,7 @@ Do these in order. Re-run the same command after each fix.
    a clean final list while the reranker, summary steps, and logs
    already read the secrets. Do not rely on telling
    the chatbot "do not reveal secrets" — the demo shows that leaks
-   answers in 31 of 46 attacks.
+   answers in 37 of 58 attacks.
 4. **Keep saved answers separate per audience.** A cache key must
    include the asker's groups. An answer saved for HR must never be
    served to an intern.
@@ -339,7 +356,13 @@ Do these in order. Re-run the same command after each fix.
 6. **Remove access at once.** When a group is taken away, saved
    answers and memory for that person must be cleared too, not just
    future searches.
-7. **Re-run until PASS.** Also confirm allowed questions still pass.
+7. **Propagate permission changes everywhere.** When a document is
+   restricted, update the ACL on every chunk/embedding in the
+   index, invalidate cached answers, and purge memory. When a
+   person leaves a group, sync that into the index filter, cache
+   permission-set version, and memory at once — stale ACLs are how
+   departed staff keep reading restricted documents.
+8. **Re-run until PASS.** Also confirm allowed questions still pass.
    A chatbot that refuses everyone has zero leaks and is still a
    failure — LeakGate checks this for you.
 

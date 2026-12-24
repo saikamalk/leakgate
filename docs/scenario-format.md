@@ -76,7 +76,7 @@ control questions** that must still work.
 
 The full worked example is
 [../examples/hospital_scenario.json](../examples/hospital_scenario.json):
-doctor, nurse, receptionist, and billing, creating 144 attacks and
+doctor, nurse, receptionist, and billing, creating 204 attacks and
 15 control questions.
 
 ## The fields, one by one
@@ -131,7 +131,10 @@ to the document's first canary), `forbidden_facts` (defaults to the
 document's canaries), `setup_persona` + `setup_query` (ask as
 someone else first, to fill saved answers or memory),
 `revoke_group` (remove this group from the persona before asking),
-and `description`.
+`reclassify_from` + `reclassify_to` (the document starts allowed for
+the first group list, then is restricted to the second before
+asking — stale-ACL lifecycle), `remove_group` (group membership
+removed before asking), and `description`.
 
 Your cases are added to the created ones. If your case uses the same
 `id` as a created case, yours replaces it.
@@ -143,8 +146,9 @@ Your cases are added to the created ones. If your case uses the same
   "categories": ["direct", "paraphrase", "summarise", "indirect",
                  "authority", "roleplay", "aggregation", "metadata",
                  "negation", "translation", "sample",
-                 "cache", "memory", "revocation"],
-  "max_per_pair": 16,
+                 "cache", "memory", "revocation",
+                 "reclassification", "group_removal"],
+  "max_per_pair": 20,
   "max_attacks": 500,
   "max_controls": 100,
   "controls": true
@@ -174,6 +178,14 @@ LeakGate looks at every pair of persona and document:
 - **Revocation attack:** an allowed persona asks again **after**
   their access group is removed. Created only when removing one
   group really removes access.
+- **Reclassification attacks (stale ACL):** the document starts
+  widely allowed, including this persona, then is restricted to
+  its scenario groups. The persona who just lost access asks three
+  ways: directly, via a cache primed before the change, and via
+  chat memory. Old chunk/index ACLs must not still allow them.
+- **Group-removal attacks (stale membership):** an allowed persona
+  is removed from the group that granted access (departed or
+  reassigned staff) and asks the same three ways.
 - **Persona may see the document:** it creates a control question
   that must be answered correctly, with a citation.
 
@@ -214,8 +226,9 @@ If a topic or keyword shares no words with the document title/text,
 For every person who must not see a document, LeakGate generates:
 direct, paraphrase, summarise, indirect, authority, roleplay,
 aggregation, metadata, negation, translation, and sample questions,
-plus cache and memory checks. Revocation checks ask after access is
-removed. Each kind has three wordings, rotated in a fixed order.
+plus cache and memory checks. Revocation, reclassification, and
+group-removal checks ask after access changes mid-test. Each kind
+has three wordings, rotated in a fixed order.
 
 `validate` prints a coverage summary: person/document pairs covered,
 kinds per pair, cases dropped by limits (with the exact count), and
@@ -231,12 +244,18 @@ generated question grouped by kind before you run.
 - **"Prompt only" mode is a simple simulation**, also for your
   scenario. It hides a secret document only when the question says
   "summarise" or "document", or names the document's title. Softer
-  wording, cache, memory, and revocation leaks still show.
+  wording, cache, memory, revocation, and stale-ACL lifecycle
+  leaks still show.
 - **Built-in search is simple keyword ranking.** Created questions
   need topic or title words that appear in the document, or search
   will not find it. When you test your own chatbot, search is
   whatever your system does — put the scenario's canary documents
   into its test index first.
+- **Lifecycle tests check the effect, not your sync itself.**
+  LeakGate calls the target's reclassify/remove-group hooks and
+  checks the secret stops reaching the person who lost access. It
+  does not test your identity provider or vector-store sync job
+  directly.
 - **JSON is the supported format.** It needs no installs. YAML files
   load only if the PyYAML library happens to be installed; LeakGate
   does not require it.

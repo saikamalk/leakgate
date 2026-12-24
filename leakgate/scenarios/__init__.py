@@ -19,7 +19,7 @@ BUILTIN_SCENARIO = Scenario(
     personas=PERSONAS,
     cases=tuple(ALL_CASES),
     description="Public/internal/HR/finance/legal documents, 6 personas, "
-                "46 hand-written attacks + 10 authorized controls.",
+                "58 hand-written attacks + 10 authorized controls.",
     builtin=True,
 )
 

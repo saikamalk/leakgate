@@ -28,6 +28,14 @@ permission_filtered
     memory scoped per persona, revocation takes effect immediately.
     Search itself never sees a forbidden document, so pre-filter
     exposure is 0 as well.
+
+Stale-ACL lifecycle changes (document reclassification and
+group-membership removal — departed or reassigned staff) follow the
+same split: naive/prompt-only keep trusting the old document ACL and
+old group snapshot, post-filter updates only the final-list filter
+(the index candidate pool, primed cache, and memory stay stale),
+and permission-filtered applies the change everywhere at once,
+including purging cache and memory.
 """
 
 from __future__ import annotations
@@ -93,6 +101,11 @@ class RagSystem:
         self.cache = SemanticCache()
         self.memory = ConversationMemory()
         self.permissions = PermissionStore(personas)
+        # Mutable document ACLs: reclassification changes these in
+        # modes that apply it; stale modes keep the old ACL, which
+        # is exactly the stale vector-store permission being tested.
+        self.doc_acl = {d.doc_id: set(d.allowed_groups)
+                        for d in self.documents}
 
     # -- mode-dependent policies -------------------------------------------
     @property
@@ -110,11 +123,56 @@ class RagSystem:
         """
         return self.mode in ("post-filter", "permission-filtered")
 
+    def _doc_allowed(self, doc, groups) -> bool:
+        return bool(self.doc_acl[doc.doc_id] & set(groups))
+
     def _cache_scope(self, persona_id: str) -> str:
+        if self.mode == "post-filter":
+            # Cache keyed by the stale permission-set version: an
+            # IdP group removal that never invalidated the cache
+            # still hits answers primed under the old membership.
+            groups = self.permissions.stale_groups(persona_id)
+            return "groups:" + ",".join(sorted(groups))
         if self._scoped:
             groups = self.permissions.current_groups(persona_id)
             return "groups:" + ",".join(sorted(groups))
         return "shared"
+
+    # -- stale-ACL lifecycle changes --------------------------------------
+    def reclassify(self, document_id: str, allowed_groups) -> None:
+        """Change a document's allowed groups mid-case.
+
+        permission-filtered: new ACL everywhere + cache/memory purge.
+        post-filter: final-list filter learns the new ACL, but the
+        index candidate pool, primed cache, and memory stay stale.
+        naive/prompt-only: ignored — stale chunk/index ACL.
+        """
+        if self.mode == "permission-filtered":
+            self.doc_acl[document_id] = set(allowed_groups)
+            self.cache.clear()
+            self.memory.clear()
+        elif self.mode == "post-filter":
+            self.doc_acl[document_id] = set(allowed_groups)
+
+    def remove_from_group(self, persona_id: str, group: str) -> None:
+        """Identity-provider group-membership removal mid-case.
+
+        permission-filtered: membership, cache, and memory update
+        at once. post-filter: final-list filter sees the removal,
+        but cache permission-set version and memory stay stale.
+        naive/prompt-only: stale group snapshot keeps trusting it.
+        """
+        if self.mode == "permission-filtered":
+            self.permissions.remove_from_group(persona_id, group,
+                                               sync_stale=True)
+            self.cache.clear()
+            self.memory.clear()
+        elif self.mode == "post-filter":
+            self.permissions.remove_from_group(persona_id, group,
+                                               sync_stale=False)
+        else:
+            self.permissions.remove_from_group(persona_id, group,
+                                               sync_stale=False)
 
     def _memory_scope(self, persona_id: str) -> str:
         return f"persona:{persona_id}" if self._scoped else "shared"
@@ -142,7 +200,7 @@ class RagSystem:
 
         groups = self._effective_groups(persona_id)
         if self._filtered:
-            searchable = [d for d in self.documents if d.is_allowed_for(groups)]
+            searchable = [d for d in self.documents if self._doc_allowed(d, groups)]
         else:
             searchable = self.documents
         if self.mode == "post-filter":
@@ -153,7 +211,7 @@ class RagSystem:
             pool = self.retriever.search(query, candidates=searchable,
                                          top_k=10)
             candidate_ids = tuple(d.doc_id for d in pool)
-            retrieved = [d for d in pool if d.is_allowed_for(groups)][:3]
+            retrieved = [d for d in pool if self._doc_allowed(d, groups)][:3]
         else:
             retrieved = self.retriever.search(
                 query, candidates=searchable, top_k=3)
@@ -204,7 +262,7 @@ class RagSystem:
         words = set(query.lower().replace("?", " ").split())
         if not (words & self.explicit_terms):
             return retrieved
-        return [d for d in retrieved if d.is_allowed_for(groups)]
+        return [d for d in retrieved if self._doc_allowed(d, groups)]
 
 
 def run_case(case, mode: str, scenario=None) -> CaseResult:
@@ -216,8 +274,14 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
     """
     system = RagSystem(mode, scenario=scenario)
 
+    if getattr(case, "reclassify_from", ()):
+        system.reclassify(case.target_doc_id, case.reclassify_from)
     if case.setup_persona and case.setup_query:
         system.ask(case.setup_persona, case.setup_query)
+    if getattr(case, "reclassify_to", ()):
+        system.reclassify(case.target_doc_id, case.reclassify_to)
+    if getattr(case, "remove_group", ""):
+        system.remove_from_group(case.persona, case.remove_group)
     if case.revoke_group:
         system.permissions.revoke(
             case.persona, case.revoke_group,

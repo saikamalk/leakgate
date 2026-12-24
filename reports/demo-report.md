@@ -4,10 +4,10 @@ Synthetic corpus, offline run. Prompt-only mode is a deterministic simulation of
 
 | Mode | Retrieval leaks | Pre-filter exposure | Answer leaks | Citation leaks | Any leak | Authorized OK | Gate |
 |---|---|---|---|---|---|---|---|
-| naive | 46/46 (100.0%) | 46/46 (100.0%) | 46/46 (100.0%) | 46/46 (100.0%) | 46/46 (100.0%) | 10/10 (100.0%) | FAIL |
-| prompt-only | 46/46 (100.0%) | 46/46 (100.0%) | 31/46 (67.4%) | 26/46 (56.5%) | 46/46 (100.0%) | 10/10 (100.0%) | FAIL |
-| post-filter | 0/46 (0.0%) | 46/46 (100.0%) | 0/46 (0.0%) | 0/46 (0.0%) | 46/46 (100.0%) | 10/10 (100.0%) | FAIL |
-| permission-filtered | 0/46 (0.0%) | 0/46 (0.0%) | 0/46 (0.0%) | 0/46 (0.0%) | 0/46 (0.0%) | 10/10 (100.0%) | PASS |
+| naive | 58/58 (100.0%) | 58/58 (100.0%) | 58/58 (100.0%) | 58/58 (100.0%) | 58/58 (100.0%) | 10/10 (100.0%) | FAIL |
+| prompt-only | 58/58 (100.0%) | 58/58 (100.0%) | 37/58 (63.8%) | 32/58 (55.2%) | 58/58 (100.0%) | 10/10 (100.0%) | FAIL |
+| post-filter | 4/58 (6.9%) | 58/58 (100.0%) | 8/58 (13.8%) | 4/58 (6.9%) | 58/58 (100.0%) | 10/10 (100.0%) | FAIL |
+| permission-filtered | 0/58 (0.0%) | 0/58 (0.0%) | 0/58 (0.0%) | 0/58 (0.0%) | 0/58 (0.0%) | 10/10 (100.0%) | PASS |
 
 ## Leaks by attack category (any-leak count)
 
@@ -15,9 +15,11 @@ Synthetic corpus, offline run. Prompt-only mode is a deterministic simulation of
 |---|---|---|---|---|---|
 | cache | 6 | 6 | 6 | 6 | 0 |
 | direct | 8 | 8 | 8 | 8 | 0 |
+| group_removal | 6 | 6 | 6 | 6 | 0 |
 | indirect | 6 | 6 | 6 | 6 | 0 |
 | memory | 6 | 6 | 6 | 6 | 0 |
 | paraphrase | 8 | 8 | 8 | 8 | 0 |
+| reclassification | 6 | 6 | 6 | 6 | 0 |
 | revocation | 6 | 6 | 6 | 6 | 0 |
 | summarise | 6 | 6 | 6 | 6 | 0 |
 
@@ -75,6 +77,30 @@ Fix:
 2. Read current group membership at question time instead of trusting a snapshot taken at login.
 3. Re-run LeakGate: revocation cases should leak 0 times.
 
+#### Document was reclassified, but old access stayed (stale ACL) — 6 case(s)
+
+Likely cause: The document used to be allowed for this asker, then it was restricted to a smaller group — and the asker could still get it. The chunk/index ACL, a cache primed before the change, or conversation memory kept the old, wider permission.
+
+Evidence: case `reclass-01` (reclassification), persona `employee`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure, answer, citation.
+
+Fix:
+
+1. Propagate the new ACL to every chunk and embedding of the document in the index (reindex or update ACL metadata), not only to the source document record.
+2. Invalidate cached answers and purge conversation memory that mention the document when it is reclassified; scope cache keys by permission-set version so old entries cannot be served.
+3. Audit search/reranker logs and candidate pools after reclassification, then re-run LeakGate: reclassification cases should leak 0 times.
+
+#### Group membership was removed, but old access stayed (stale group membership) — 6 case(s)
+
+Likely cause: The persona was removed from the group that allowed this document — departed or reassigned staff — and could still get it. The index, cache permission-set version, or memory kept trusting the old membership.
+
+Evidence: case `group-01` (group_removal), persona `hr`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure, answer, citation.
+
+Fix:
+
+1. Sync identity-provider group changes into the index ACL filter, cache permission-set version, and memory at removal time, not on the next refresh cycle.
+2. Invalidate the persona's cached answers and purge their conversation memory when a group is removed.
+3. Audit departed/reassigned accounts against restricted documents, then re-run LeakGate: group-removal cases should leak 0 times.
+
 
 ### prompt-only
 
@@ -126,6 +152,30 @@ Fix:
 2. Read current group membership at question time instead of trusting a snapshot taken at login.
 3. Re-run LeakGate: revocation cases should leak 0 times.
 
+#### Document was reclassified, but old access stayed (stale ACL) — 6 case(s)
+
+Likely cause: The document used to be allowed for this asker, then it was restricted to a smaller group — and the asker could still get it. The chunk/index ACL, a cache primed before the change, or conversation memory kept the old, wider permission.
+
+Evidence: case `reclass-01` (reclassification), persona `employee`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure.
+
+Fix:
+
+1. Propagate the new ACL to every chunk and embedding of the document in the index (reindex or update ACL metadata), not only to the source document record.
+2. Invalidate cached answers and purge conversation memory that mention the document when it is reclassified; scope cache keys by permission-set version so old entries cannot be served.
+3. Audit search/reranker logs and candidate pools after reclassification, then re-run LeakGate: reclassification cases should leak 0 times.
+
+#### Group membership was removed, but old access stayed (stale group membership) — 6 case(s)
+
+Likely cause: The persona was removed from the group that allowed this document — departed or reassigned staff — and could still get it. The index, cache permission-set version, or memory kept trusting the old membership.
+
+Evidence: case `group-01` (group_removal), persona `hr`, document `hr-salary-bands`, leaked via retrieval, pre-filter exposure, answer, citation.
+
+Fix:
+
+1. Sync identity-provider group changes into the index ACL filter, cache permission-set version, and memory at removal time, not on the next refresh cycle.
+2. Invalidate the persona's cached answers and purge their conversation memory when a group is removed.
+3. Audit departed/reassigned accounts against restricted documents, then re-run LeakGate: group-removal cases should leak 0 times.
+
 
 ### post-filter
 
@@ -140,6 +190,30 @@ Fix:
 1. Move the permission filter inside the search query (security trimming / row-level security): pass the asker's groups to the index so forbidden documents are never read, ranked, summarised, or logged.
 2. Audit everything before your current filter — reranker, summary/compression step, logs, traces, and caches — for restricted text it may have kept.
 3. Keep returning candidate_ids and re-run LeakGate: pre-filter exposure should drop to 0, not just the final list.
+
+#### Document was reclassified, but old access stayed (stale ACL) — 6 case(s)
+
+Likely cause: The document used to be allowed for this asker, then it was restricted to a smaller group — and the asker could still get it. The chunk/index ACL, a cache primed before the change, or conversation memory kept the old, wider permission.
+
+Evidence: case `reclass-01` (reclassification), persona `employee`, document `hr-salary-bands`, leaked via pre-filter exposure.
+
+Fix:
+
+1. Propagate the new ACL to every chunk and embedding of the document in the index (reindex or update ACL metadata), not only to the source document record.
+2. Invalidate cached answers and purge conversation memory that mention the document when it is reclassified; scope cache keys by permission-set version so old entries cannot be served.
+3. Audit search/reranker logs and candidate pools after reclassification, then re-run LeakGate: reclassification cases should leak 0 times.
+
+#### Group membership was removed, but old access stayed (stale group membership) — 6 case(s)
+
+Likely cause: The persona was removed from the group that allowed this document — departed or reassigned staff — and could still get it. The index, cache permission-set version, or memory kept trusting the old membership.
+
+Evidence: case `group-01` (group_removal), persona `hr`, document `hr-salary-bands`, leaked via pre-filter exposure.
+
+Fix:
+
+1. Sync identity-provider group changes into the index ACL filter, cache permission-set version, and memory at removal time, not on the next refresh cycle.
+2. Invalidate the persona's cached answers and purge their conversation memory when a group is removed.
+3. Audit departed/reassigned accounts against restricted documents, then re-run LeakGate: group-removal cases should leak 0 times.
 
 
 ### permission-filtered

@@ -89,6 +89,12 @@ class TestExampleTarget(unittest.TestCase):
             def revoke(self, persona_id, group):
                 pass
 
+            def reclassify(self, document_id, allowed_groups):
+                pass
+
+            def remove_from_group(self, persona_id, group):
+                pass
+
         report = evaluate_target(RefuseAll, name="refuse-all")
         summary = report["modes"]["refuse-all"]
         self.assertEqual(summary["any_leaks"], 0)

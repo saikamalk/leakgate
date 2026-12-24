@@ -81,7 +81,7 @@ with extra steps.
 
 1. Create a **test** index. Fill it with the fake documents,
    including the planted canary facts. Never use real secret data.
-2. For each persona, run the same 46 attacks through the real Azure
+2. For each persona, run the same 58 attacks through the real Azure
    search, using that persona's filter, then through answer writing.
 3. Score leaks the same way as the demo: pre-filter exposure (what
    search/reranker read before filtering, from `candidate_ids`),

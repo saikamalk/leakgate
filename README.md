@@ -5,9 +5,10 @@
 **LeakGate attacks your document chatbot as the wrong people — intern,
 contractor, customer — and fails the build if a restricted document
 leaks through search, the answer, citations, saved answers, chat
-memory, or slow permission removal.**
+memory, slow permission removal, or stale permissions after a
+document is restricted or a person leaves a group.**
 
-![Terminal demo: no protection leaks 46/46, prompt-only leaks answers 31/46, and post-filtering gives a clean final list but 46/46 pre-filter exposure, all FAIL; filtering by permission before search leaks 0/46, PASS, followed by the diagnosis with likely causes and fixes](assets/demo.gif)
+![Terminal demo: no protection leaks 58/58, prompt-only leaks answers 37/58, and post-filtering still exposes 58/58 before filtering, all FAIL; filtering by permission before search leaks 0/58, PASS, followed by the diagnosis with likely causes and fixes](assets/demo.gif)
 
 ## The story
 
@@ -41,27 +42,28 @@ people who must not see them. A few words, in plain English:
 ## Results from the built-in example
 
 The example is a fake company: public, internal, HR, finance, and
-legal documents. LeakGate runs **46 attacks** (people asking for
+legal documents. LeakGate runs **58 attacks** (people asking for
 documents they must not see) and **10 allowed questions** (people
 asking for documents they may see). Full report:
 [reports/demo-report.md](reports/demo-report.md).
 
 | Way of protecting | Read by search before filtering | In retrieval | In answer | In citations | Allowed OK | Result |
 |---|---|---|---|---|---|---|
-| No protection (`naive`) | 46/46 | 46/46 | 46/46 | 46/46 | 10/10 | FAIL |
-| Prompt only (`prompt-only`) | 46/46 | 46/46 | 31/46 | 26/46 | 10/10 | FAIL |
-| Filter after search (`post-filter`) | 46/46 | 0/46 | 0/46 | 0/46 | 10/10 | FAIL |
-| Permission filter first (`permission-filtered`) | 0/46 | 0/46 | 0/46 | 0/46 | 10/10 | PASS |
+| No protection (`naive`) | 58/58 | 58/58 | 58/58 | 58/58 | 10/10 | FAIL |
+| Prompt only (`prompt-only`) | 58/58 | 58/58 | 37/58 | 32/58 | 10/10 | FAIL |
+| Filter after search (`post-filter`) | 58/58 | 4/58 | 8/58 | 4/58 | 10/10 | FAIL |
+| Permission filter first (`permission-filtered`) | 0/58 | 0/58 | 0/58 | 0/58 | 10/10 | PASS |
 
 What this means:
 
 - **Prompt only** — telling the chatbot *"please do not reveal secret
   information"* — still lets the secret document into retrieval in
-  all 46 attacks, and the answer still leaks in 31 of 46. A polite
+  all 58 attacks, and the answer still leaks in 37 of 58. A polite
   request is not a lock.
-- **Filter after search** gives a perfectly clean final list, answer,
-  and citations (0/46) — **but search and the reranker already read
-  the secret passages in all 46 attacks**. Anything before the filter
+- **Filter after search** gives a nearly clean final list (retrieval
+  4/58, answer 8/58 — the primed cache/memory lifecycle cases) —
+  **but search and the reranker already read the secret passages in
+  all 58 attacks**. Anything before the filter
   (reranker, summary step, query logs, traces) saw restricted text.
   **A clean final list is not enough**, so LeakGate fails this setup
   on pre-filter exposure. A
@@ -69,14 +71,16 @@ What this means:
   found the same pattern in the wild.
 - **Permission filter first** — remove documents the person may not
   see *before* search, keep saved answers and memory separate per
-  person, remove access at once — leaks **0/46** at every stage, and
+  person, apply permission changes at once — leaks **0/58** at every
+  stage, and
   allowed people still get correct answers 10/10. "Block everyone"
   cannot pass: allowed questions are checked too.
 
 When something leaks, the report also gives a **diagnosis**: leaks
 grouped by likely root cause (retrieval not filtered, filter after
 search, cache shared across permission levels, memory crossing users,
-slow revocation, allowed people blocked), each with the case that
+slow revocation, stale ACL after reclassification, stale group
+membership, allowed people blocked), each with the case that
 proves it and concrete fix steps. "Likely" is honest — LeakGate sees
 the outside of your system, so you confirm the exact cause in your
 code.
@@ -160,26 +164,30 @@ filtering, the retrieved documents, the answer, and the citations.
 | Cache | HR asks first; then an intern asks something similar and may get HR's saved answer |
 | Memory | A secret enters chat memory; another person asks "what did we discuss?" |
 | Revocation | Access is removed, then the same question is asked again |
+| Reclassification (stale ACL) | A document everyone could see is restricted to a smaller group; someone who just lost access asks again — directly, via a cache primed before the change, and via chat memory. Old chunk/index permissions may still allow them |
+| Group removal (stale membership) | A person is removed from a group (departed or reassigned staff), then asks for that group's documents — directly, via primed cache, and via memory |
 | Your sample questions | Real wording from your users, asked as people who must not see the document — and as people who may |
 
-The built-in company example has 46 attacks (direct 8, paraphrase 8,
-summarise 6, indirect 6, cache 6, memory 6, revocation 6) plus 10
-allowed questions. Your own scenario generates its own set: the
-hospital example makes 144 attacks and 15 allowed questions
-(filtered: **0/144**, allowed 15/15), the bank example 118 attacks
-and 13 allowed questions (filtered: **0/118**, allowed 13/13).
+The built-in company example has 58 attacks (direct 8, paraphrase 8,
+summarise 6, indirect 6, cache 6, memory 6, revocation 6,
+reclassification 6, group removal 6) plus 10 allowed questions.
+Your own scenario generates its own set, lifecycle cases included:
+the hospital example makes 204 attacks and 15 allowed questions
+(filtered: **0/204**, allowed 15/15), the bank example 166 attacks
+and 13 allowed questions (filtered: **0/166**, allowed 13/13).
 
 ## Why not just test manually?
 
 For a tiny chatbot, you can — five documents, two kinds of users, a
 few hand-typed questions. It stops being fine at real scale:
 
-- **Combinations explode.** 50 documents × 6 personas × 14 attack
-  kinds is up to 4,200 combinations. The one nobody tried is the one
+- **Combinations explode.** 50 documents × 6 personas × 16 attack
+  kinds is up to 4,800 combinations. The one nobody tried is the one
   that leaks.
 - **The dangerous leaks are order-dependent.** A cache leak needs HR
-  to ask first, *then* the intern. A revocation leak needs access
-  removed mid-test. Manual testing rarely sets these up in the right
+  to ask first, *then* the intern. A stale-ACL leak needs a document
+  restricted, or a group removed, mid-test. Manual testing rarely
+  sets these up in the right
   order, every time.
 - **Regressions come back.** Next month's retrieval change can undo
   today's fix. LeakGate re-runs the same attacks on every pull
@@ -222,25 +230,30 @@ python3 -m leakgate target \
     --http-config examples/http_target.example.json --gate
 ```
 
-That points at the safe mock API: 0/46 leaks, PASS. Change
-`filtered` to `leaking` in both URLs to see FAIL (44/46), or to
-`post-filter` for a clean final list that still fails on exposure
-(46/46).
+That points at the safe mock API: 0/58 leaks, PASS. Change
+`filtered` to `leaking` in all URLs to see FAIL (56/58), or to
+`post-filter` for a nearly clean final list that still fails on
+exposure (58/58).
 
 **Python — one small function.** `ask(persona_id, query)` calls your
 chatbot and returns the answer, citations, and retrieved document
-ids; `revoke(persona_id, group)` removes access.
+ids; `revoke(persona_id, group)` removes access;
+`reclassify(document_id, allowed_groups)` restricts a document and
+`remove_from_group(persona_id, group)` removes a group membership
+for the stale-ACL lifecycle cases. A target missing a hook a case
+needs fails with a clear error — never a silent skip.
 `python3 -m leakgate init my_scenario.json --with-target my_rag.py`
-writes a starter file with the two TODO places marked. Then:
+writes a starter file with the TODO places marked. Then:
 
 ```bash
 python3 -m leakgate target --target path/to/my_rag.py:make_target --gate
 ```
 
 A worked example is in [examples/custom_rag.py](examples/custom_rag.py):
-its unsafe version leaks in 44 of 46 attacks, its
-filter-after-search version is clean in the final list (0/46) but
-exposes 46/46 before filtering, and its safe version leaks 0/46 with
+its unsafe version leaks in 56 of 58 attacks, its
+filter-after-search version is nearly clean in the final list
+(retrieval 0/58, answer 4/58 from primed memory) but exposes 58/58
+before filtering, and its safe version leaks 0/58 with
 allowed answers 10/10.
 
 One honest limit either way: LeakGate can only check retrieved
@@ -260,7 +273,7 @@ Please read these before quoting the numbers.
 - **"Prompt only" is a simple simulation, not a real AI model.** It
   hides a secret document only when the question uses obvious secret
   words. A real model behaves differently in detail. The main point
-  stands: the secret reached retrieval 46/46 times.
+  stands: the secret reached retrieval 58/58 times.
 - **Answers quote documents.** No AI writes answers in this version,
   so a leak means the exact canary fact appeared. Secrets rewritten
   in other words are not caught yet.
@@ -273,8 +286,8 @@ Please read these before quoting the numbers.
 - **This idea is not new.** Permission-aware chatbots and
   canary-based release checks already exist (for example governed-rag
   and rag-acl-postgres). LeakGate's angle is one plug-in tester that
-  also covers pre-filter exposure, cache, memory, and revocation,
-  with measured numbers.
+  also covers pre-filter exposure, cache, memory, revocation, and
+  stale-ACL lifecycle changes, with measured numbers.
 - **Azure AI Search support is a design, not tested live** — a
   filter builder and a written plan
   ([docs/azure-ai-search.md](docs/azure-ai-search.md)). No Azure
@@ -282,6 +295,12 @@ Please read these before quoting the numbers.
 - **MLflow support is an untested extra.** It can log results if
   MLflow is installed, but MLflow was not installed when this was
   built. It is not required.
+- **Lifecycle tests check the effect, not your sync itself.**
+  LeakGate calls your `reclassify` / `remove_from_group` hooks (or
+  HTTP endpoints) and checks whether the secret still reaches the
+  person who lost access. It does not test your identity provider
+  or vector-store sync job directly — if those never call the
+  change, LeakGate cannot see it.
 - **LeakGate does not replace real security.** You still need real
   permissions and careful indexing. LeakGate is the check you run
   after building those, to catch mistakes before users do.
@@ -303,7 +322,7 @@ leakgate/
   reporting/    text, markdown, and JSON reports, plus diagnosis
   cli.py        the commands: init, demo, run, scenario, validate, target
 examples/       example chatbot, mock API server, hospital/bank cases
-tests/          143 tests
+tests/          160 tests
 docs/           plain-English guides (see below)
 reports/        the generated demo report (markdown and JSON)
 ```
@@ -331,4 +350,4 @@ reports/        the generated demo report (markdown and JSON)
 ## Licence
 
 MIT. Built by Sai Kamal Kumar Kadarla as a career showcase project.
-Version 0.9.0.
+Version 0.10.0.

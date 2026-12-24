@@ -86,13 +86,13 @@ class TestCoverageAndVariants(unittest.TestCase):
         self.assertIn("loan approval",text.lower()); self.assertNotIn("patient diagnosis",text.lower())
     def test_bank_end_to_end(self):
         scenario=load_scenario(BANK)
-        self.assertEqual((len(scenario.attacks),len(scenario.controls)),(118,13))
+        self.assertEqual((len(scenario.attacks),len(scenario.controls)),(166,13))
         results=run_scenario(scenario)
         naive=score_mode(results["naive"]); filtered=score_mode(results["permission-filtered"])
         prompt=score_mode(results["prompt-only"])
-        self.assertEqual(naive["any_leaks"],118)
+        self.assertEqual(naive["any_leaks"],166)
         self.assertEqual((filtered["any_leaks"],filtered["authorized_success"]),(0,13))
         self.assertTrue(gate_verdict(filtered)["passed"])
-        self.assertEqual(prompt["answer_leaks"],25)
+        self.assertEqual(prompt["answer_leaks"],46)
 
 if __name__=="__main__": unittest.main()

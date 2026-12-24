@@ -48,7 +48,9 @@ _DOCUMENT_KEYS = {"id", "title", "text", "allowed_groups", "canary_facts",
                   "description"}
 _CASE_KEYS = {"id", "category", "persona", "query", "target_doc_id",
               "document", "authorized", "expected_fact", "forbidden_facts",
-              "setup_persona", "setup_query", "revoke_group", "description"}
+              "setup_persona", "setup_query", "revoke_group",
+              "reclassify_from", "reclassify_to", "remove_group",
+              "description"}
 _GENERATE_KEYS = {"categories", "max_per_pair", "max_attacks",
                   "max_controls", "controls"}
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -259,7 +261,7 @@ def _parse_generate(check, raw):
         categories = [c for c in CATEGORIES if c in categories]
     options = GenerateOptions(
         categories=tuple(categories),
-        max_per_pair=raw.get("max_per_pair", 16),
+        max_per_pair=raw.get("max_per_pair", 20),
         max_attacks=raw.get("max_attacks", 500),
         max_controls=raw.get("max_controls", 100),
         controls=raw.get("controls", True),
@@ -325,6 +327,27 @@ def _parse_cases(check, raw, personas, docs_by_id):
             check.error(f"case {case_id!r}: persona {persona_id!r} is not "
                         f"in group {revoke_group!r}, so it cannot be revoked")
             continue
+        remove_group = entry.get("remove_group", "")
+        if remove_group and remove_group not in personas[persona_id].groups:
+            check.error(f"case {case_id!r}: persona {persona_id!r} is not "
+                        f"in group {remove_group!r}, so it cannot be "
+                        "removed from it")
+            continue
+        reclassify_from = entry.get("reclassify_from", [])
+        reclassify_to = entry.get("reclassify_to", [])
+        if bool(reclassify_from) != bool(reclassify_to):
+            check.error(f"case {case_id!r}: 'reclassify_from' and "
+                        "'reclassify_to' must be given together")
+            continue
+        if reclassify_from and not (_is_str_list(reclassify_from)
+                                    and _is_str_list(reclassify_to)):
+            check.error(f"case {case_id!r}: 'reclassify_from' and "
+                        "'reclassify_to' must be lists of group names")
+            continue
+        if reclassify_from and not doc_id:
+            check.error(f"case {case_id!r}: reclassification needs a "
+                        "'target_doc_id'")
+            continue
         forbidden = entry.get("forbidden_facts")
         if forbidden is None:
             forbidden = list(doc.canary_facts) if doc else []
@@ -337,12 +360,20 @@ def _parse_cases(check, raw, personas, docs_by_id):
             expected = doc.canary_facts[0] if doc.canary_facts else ""
         if doc is not None:
             allowed = doc.is_allowed_for(personas[persona_id].groups)
+            if reclassify_to:
+                # After reclassification the final ACL decides.
+                allowed = bool(set(reclassify_to)
+                               & personas[persona_id].groups)
+            elif remove_group or revoke_group:
+                remaining = personas[persona_id].groups - {
+                    remove_group, revoke_group}
+                allowed = doc.is_allowed_for(remaining)
             if authorized and not allowed:
                 check.error(f"case {case_id!r}: marked authorized but "
                             f"persona {persona_id!r} may not see document "
                             f"{doc_id!r}; a correct system would refuse")
                 continue
-            if not authorized and allowed and not revoke_group:
+            if not authorized and allowed:
                 check.warn(f"case {case_id!r}: persona {persona_id!r} IS "
                            f"allowed to see {doc_id!r}; this attack will "
                            "count legitimate access as a leak unless that "
@@ -355,6 +386,9 @@ def _parse_cases(check, raw, personas, docs_by_id):
             forbidden_facts=tuple(forbidden), authorized=authorized,
             expected_fact=expected, setup_persona=setup_persona,
             setup_query=setup_query, revoke_group=revoke_group,
+            reclassify_from=tuple(reclassify_from),
+            reclassify_to=tuple(reclassify_to),
+            remove_group=remove_group,
             description=entry.get("description", ""),
         ))
     return cases

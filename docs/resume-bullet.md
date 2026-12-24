@@ -4,39 +4,42 @@ This file holds draft wording for Sai's résumé. **Do not use it
 until Sai approves the wording and the project is public.**
 
 Every number is from the verified demo
-([../reports/demo-report.md](../reports/demo-report.md)): 46 attacks,
-10 allowed questions, fake company data, 143 passing tests.
+([../reports/demo-report.md](../reports/demo-report.md)): 58 attacks,
+10 allowed questions, fake company data, 160 passing tests.
 
 ## Option 1 — full version, for AI Engineer roles
 
 > Built LeakGate, a permission-aware RAG leakage tester (Python,
 > standard-library core) that attacks a document chatbot as
-> 6 personas across 46 cases — direct, paraphrase, summarise,
-> indirect, cache, conversation-memory, and revocation — scoring
-> retrieval, answer, and citation leaks separately behind a CI
-> gate; naive RAG leaked 46/46, prompt-only protection leaked
-> answers 31/46, post-filtering gave a clean final list (0/46) but
-> 46/46 pre-filter exposure (search/reranker read restricted passages
-> before filtering) and failed the gate, and permission-filtered
-> retrieval leaked 0/46 while keeping authorized answers at 10/10.
+> 6 personas across 58 cases — direct, paraphrase, summarise,
+> indirect, cache, conversation-memory, revocation, and stale-ACL
+> lifecycle (document reclassification, group-membership removal)
+> — scoring retrieval, answer, and citation leaks separately
+> behind a CI gate; naive RAG leaked 58/58, prompt-only protection
+> leaked answers 37/58, post-filtering gave a nearly clean final
+> list but 58/58 pre-filter exposure (search/reranker read
+> restricted passages before filtering) and failed the gate, and
+> permission-filtered retrieval leaked 0/58 while keeping
+> authorized answers at 10/10.
 > Any RAG can be attacked with the same suite through a Python
 > target interface or a no-code HTTP config (worked example:
-> unfiltered 44/46 leaks, filtered 0/46); `leakgate init` creates a
+> unfiltered 56/58 leaks, filtered 0/58); `leakgate init` creates a
 > starter scenario with canaries planted, and user-defined JSON
 > scenario configs auto-generate attacks from any permission matrix
-> (hospital example: 144 attacks, filtered 0/144, controls 15/15).
+> (hospital example: 204 attacks, filtered 0/204, controls 15/15).
 > Reports include a diagnosis grouping leaks by likely root cause
 > with fix steps.
 
 ## Option 2 — shorter version, about the lesson
 
 > Designed and measured why prompt-only RAG protection fails:
-> restricted documents reached retrieval in 46/46 attacks and answers
-> still leaked in 31/46 (paraphrase, cache, memory, and revocation),
-> versus 0/46 with ACL filtering before retrieval, group-scoped
-> caching, and per-persona memory; filtering only after search also
-> failed, on 46/46 pre-filter exposure despite a clean final list;
-> 143 unit tests, offline reproducible demo.
+> restricted documents reached retrieval in 58/58 attacks and answers
+> still leaked in 37/58 (paraphrase, cache, memory, revocation, and
+> stale-ACL lifecycle), versus 0/58 with ACL filtering before
+> retrieval, group-scoped caching, and per-persona memory;
+> filtering only after search also failed, on 58/58 pre-filter
+> exposure despite a nearly clean final list; 160 unit tests,
+> offline reproducible demo.
 
 Pick one. Shorten further if the résumé needs the space. Keep the
 numbers exactly as they are — they are measured, not rounded up.
@@ -47,7 +50,9 @@ numbers exactly as they are — they are measured, not rounded up.
 > model will not reveal HR or finance data to an intern. I built a
 > tester that attacks the chatbot as different employees and fails
 > the build if restricted facts leak — including through saved
-> answers, chat memory, and slow permission removal, which most
+> answers, chat memory, slow permission removal, and stale
+> permissions after documents are restricted or people leave
+> groups, which most
 > people forget. The prompt-only approach still leaked answers in
 > about two-thirds of attacks, and filtering only after search
 > still let search read every restricted passage. Filtering by
@@ -65,10 +70,13 @@ numbers exactly as they are — they are measured, not rounded up.
 - MLflow: optional logging extra only, untested here. Do not claim
   MLflow experience from this project.
 - Prompt-only mode is a simple simulation, not a real AI model.
-  Say so if asked how the 31/46 number was produced.
+  Say so if asked how the 37/58 number was produced.
 - Attack sentences follow fixed patterns, not AI-written attacks.
 - Prior art exists. Position LeakGate as a plug-in tester with a
   measured four-mode comparison. Never as a world-first invention.
 - Pre-filter exposure needs `candidate_ids` from the target; without
   them that stage is "not measured", never passed. Say so if asked
   what the tester cannot see.
+- Lifecycle tests check the effect through target hooks; they do
+  not test an identity-provider or vector-store sync job itself.
+  Say so if asked.

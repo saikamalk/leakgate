@@ -43,7 +43,7 @@ class TestCli(unittest.TestCase):
         report = json.loads(out)
         self.assertEqual(
             report["modes"]["permission-filtered"]["any_leaks"], 0)
-        self.assertEqual(report["modes"]["naive"]["any_leaks"], 46)
+        self.assertEqual(report["modes"]["naive"]["any_leaks"], 58)
 
     def test_markdown_output_written(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -53,8 +53,8 @@ class TestCli(unittest.TestCase):
                  "--output", str(target)])
             self.assertEqual(code, 0)
             text = target.read_text(encoding="utf-8")
-            self.assertIn("| permission-filtered | 0/46", text)
-            self.assertIn("| naive | 46/46", text)
+            self.assertIn("| permission-filtered | 0/58", text)
+            self.assertIn("| naive | 58/58", text)
 
 
 if __name__ == "__main__":

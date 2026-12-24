@@ -55,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="leakgate",
         description="Test whether a RAG system leaks restricted documents "
-                    "across personas, cache, memory, and revocation.",
+                    "across personas, cache, memory, revocation, and stale-ACL lifecycle changes.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

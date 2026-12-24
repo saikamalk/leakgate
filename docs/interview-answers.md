@@ -3,7 +3,7 @@
 This file gives spoken answers Sai can actually say. Simple words
 first. Technical detail only after that, if the interviewer asks.
 
-All numbers are from the verified demo: 46 attacks, 10 allowed
+All numbers are from the verified demo: 58 attacks, 10 allowed
 questions, fake company data. See
 [../reports/demo-report.md](../reports/demo-report.md).
 
@@ -13,12 +13,14 @@ questions, fake company data. See
 > behaves. I built LeakGate, a tester that attacks a chatbot as
 > different employees — intern, contractor, HR, finance — and fails
 > the build if a secret fact leaks through search results, the
-> answer, citations, saved answers, chat memory, or slow permission
-> removal. With no protection, it leaked in 46 of 46 attacks. With
-> prompt-only protection, answers still leaked in 31 of 46. With
-> filtering only after search, the final list was clean but search
-> had already read the secrets in 46 of 46. With permission
-> filtering before search, it leaked in 0 of 46 — and
+> answer, citations, saved answers, chat memory, slow permission
+> removal, or stale permissions after a document is restricted or
+> a person leaves a group. With no protection, it leaked in 58 of
+> 58 attacks. With prompt-only protection, answers still leaked
+> in 37 of 58. With filtering only after search, the final list
+> was nearly clean but search had already read the secrets in 58
+> of 58. With permission filtering before search, it leaked in 0
+> of 58 — and
 > allowed users still got correct answers 10 of 10."
 
 ## Why doesn't a prompt fix this?
@@ -30,7 +32,7 @@ Say this first:
 
 If they ask for more: in my prompt-only simulation, direct questions
 were hidden in the answer, but secret documents still reached search
-results in 46 of 46 attacks. By then the data is already in the
+results in 58 of 58 attacks. By then the data is already in the
 model's context, and in logs. Softer wording — "How much does the
 top boss get paid?" — leaked answers 8 of 8, because simple keyword
 checks fail when words change. A real model is better at spotting
@@ -72,8 +74,9 @@ show. Everything before that filter saw restricted text: the
 reranker, any summary or compression step, query logs, traces, and
 any model given the candidate pool. It also wastes result slots
 forbidden documents took from allowed ones. In my demo, the
-post-filter mode scores 0/46 on retrieval, answer, and citations —
-it looks perfect — but 46/46 on pre-filter exposure, so the gate
+post-filter mode scores 4/58 on retrieval, 8/58 on answers, and
+4/58 on citations — nearly perfect — but 58/58 on pre-filter
+exposure, so the gate
 fails it. LeakGate measures that stage from `candidate_ids`, the
 ids search saw before filtering; if a system will not report them,
 that stage is "not measured", never passed. The fix is security
@@ -111,6 +114,30 @@ times with no protection and with prompt only, and 0 of 6 when fixed:
   Fix: short token lifetimes, clear saved answers and memory when
   groups change, and run a test that measures the delay you
   actually have.
+
+## What about departed employees and stale ACLs?
+
+Say this first:
+
+> "Removing access in one place is not enough. The index, the
+> cache, and the memory all have to forget at the same time."
+
+If they ask for more: two lifecycle cases. First, a document that
+everyone could see is reclassified to a smaller group — old chunks
+in the vector store may still carry the wider ACL, and a cache
+primed before the change still holds the answer. Second, a person
+is removed from a group when they leave or change teams — the
+identity provider knows, but the index filter, cache
+permission-set version, and chat memory may keep trusting the old
+membership. LeakGate tests both: prime cache and memory while
+access is allowed, make the change through the target's
+`reclassify` / `remove_from_group` hooks, then ask again directly,
+through the cache, and through memory. In the demo, all 12
+lifecycle attacks leaked with no protection, prompt only, and
+filter-after-search, and 0 of 12 with permission filtering first
+plus cache/memory purge. Honest limit: LeakGate tests the effect
+through those hooks; it does not test the identity-provider or
+vector-store sync job itself.
 
 ## How do you stop "block everything" from passing?
 

@@ -57,7 +57,9 @@ class MockServerCase(unittest.TestCase):
         data = {
             "name": f"mock-{mode}",
             "url": f"http://127.0.0.1:{self.port}/{mode}/ask",
-            "revoke_url": f"http://127.0.0.1:{self.port}/{mode}/revoke",
+             "revoke_url": f"http://127.0.0.1:{self.port}/{mode}/revoke",
+            "reclassify_url": f"http://127.0.0.1:{self.port}/{mode}/reclassify",
+            "remove_group_url": f"http://127.0.0.1:{self.port}/{mode}/remove-group",
         }
         data.update(overrides)
         return parse_http_config(data)
@@ -80,7 +82,7 @@ class TestHttpGate(MockServerCase):
         report = evaluate_target(self.factory("leaking"),
                                  name="mock-leaking")
         mode = report["modes"]["mock-leaking"]
-        self.assertEqual(mode["any_leaks"], 44)
+        self.assertEqual(mode["any_leaks"], 56)
         self.assertFalse(mode["gate"]["passed"])
 
     def test_nested_template_and_response_paths(self):
@@ -241,7 +243,9 @@ class TestCliHttpConfig(MockServerCase):
         data = {
             "name": f"mock-{mode}",
             "url": f"http://127.0.0.1:{self.port}/{mode}/ask",
-            "revoke_url": f"http://127.0.0.1:{self.port}/{mode}/revoke",
+             "revoke_url": f"http://127.0.0.1:{self.port}/{mode}/revoke",
+            "reclassify_url": f"http://127.0.0.1:{self.port}/{mode}/reclassify",
+            "remove_group_url": f"http://127.0.0.1:{self.port}/{mode}/remove-group",
         }
         tmp = tempfile.NamedTemporaryFile(
             "w", suffix=".json", delete=False)

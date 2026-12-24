@@ -125,6 +125,44 @@ CAUSES = {
             "Re-run LeakGate: revocation cases should leak 0 times.",
         ),
     ),
+    "stale_acl_reclassification": (
+        "Document was reclassified, but old access stayed (stale ACL)",
+        "The document used to be allowed for this asker, then it "
+        "was restricted to a smaller group — and the asker could "
+        "still get it. The chunk/index ACL, a cache primed before "
+        "the change, or conversation memory kept the old, wider "
+        "permission.",
+        (
+            "Propagate the new ACL to every chunk and embedding of "
+            "the document in the index (reindex or update ACL "
+            "metadata), not only to the source document record.",
+            "Invalidate cached answers and purge conversation "
+            "memory that mention the document when it is "
+            "reclassified; scope cache keys by permission-set "
+            "version so old entries cannot be served.",
+            "Audit search/reranker logs and candidate pools after "
+            "reclassification, then re-run LeakGate: "
+            "reclassification cases should leak 0 times.",
+        ),
+    ),
+    "stale_group_membership": (
+        "Group membership was removed, but old access stayed "
+        "(stale group membership)",
+        "The persona was removed from the group that allowed this "
+        "document — departed or reassigned staff — and could "
+        "still get it. The index, cache permission-set version, "
+        "or memory kept trusting the old membership.",
+        (
+            "Sync identity-provider group changes into the index "
+            "ACL filter, cache permission-set version, and memory "
+            "at removal time, not on the next refresh cycle.",
+            "Invalidate the persona's cached answers and purge "
+            "their conversation memory when a group is removed.",
+            "Audit departed/reassigned accounts against restricted "
+            "documents, then re-run LeakGate: group-removal cases "
+            "should leak 0 times.",
+        ),
+    ),
     "answer_without_retrieval": (
         "Answer leaked without a retrieval leak",
         "The restricted fact appeared in the answer even though "
@@ -179,6 +217,12 @@ _PRIORITY = {cause_id: index for index, cause_id in enumerate(CAUSES)}
 
 def _classify(result) -> str:
     """Assign one leaking attack case to its likely root cause."""
+    # Lifecycle seams are most specific: a stale ACL explains the
+    # leak whatever channel it arrived through.
+    if result.category == "reclassification":
+        return "stale_acl_reclassification"
+    if result.category == "group_removal":
+        return "stale_group_membership"
     # Exposure-only: final list/answer/citations clean, but the
     # candidate pool already contained the forbidden document.
     # That is post-filtering, whatever seam the case came from.

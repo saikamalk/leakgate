@@ -347,9 +347,11 @@ def interactive_scenario(input_fn=input, print_fn=print) -> dict:
 
 TARGET_STARTER = '''"""Starter file for testing YOUR chatbot with LeakGate.
 
-You only fill in two places, both marked TODO below:
+You fill in the places marked TODO below:
 1. ask(): call your chatbot as one persona, return its answer.
 2. revoke(): remove a group from a person in your system.
+3. reclassify() / remove_from_group(): stale-ACL lifecycle changes
+   (document restricted, group membership removed).
 
 Then run:
     python3 -m leakgate target --target my_rag.py:make_target --gate
@@ -395,6 +397,31 @@ class MyChatbot:
         once, including from saved answers and chat memory.
         """
         # TODO: remove the group in your system, e.g.
+        #   my_chatbot.remove_group(user=persona_id, group=group)
+        #   my_chatbot.clear_cache_and_memory(user=persona_id)
+        return None
+
+    def reclassify(self, document_id: str, allowed_groups) -> None:
+        """Restrict a document to `allowed_groups` in your system.
+
+        LeakGate first widens the document, may prime cache/memory,
+        then restricts it and asks again as someone who lost
+        access. Propagate the new ACL to chunks/index and
+        invalidate cache/memory, or the old access leaks.
+        """
+        # TODO: update the document ACL everywhere, e.g.
+        #   my_chatbot.set_document_acl(document_id, allowed_groups)
+        #   my_chatbot.clear_cache_and_memory()
+        return None
+
+    def remove_from_group(self, persona_id: str, group: str) -> None:
+        """Remove a group membership (departed/reassigned staff).
+
+        Like revoke(), but through your identity-provider path:
+        index filter, cache version, and memory must all stop
+        trusting the old membership at once.
+        """
+        # TODO: remove the membership in your system, e.g.
         #   my_chatbot.remove_group(user=persona_id, group=group)
         #   my_chatbot.clear_cache_and_memory(user=persona_id)
         return None

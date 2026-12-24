@@ -39,12 +39,14 @@ mock_rag = _load_module(
 class TestPostFilterMode(unittest.TestCase):
     def test_post_filter_final_clean_but_exposure_leaks_all(self):
         summary = score_mode(run_suite("post-filter"))
-        self.assertEqual(summary["retrieval_leaks"], 0)
-        self.assertEqual(summary["answer_leaks"], 0)
-        self.assertEqual(summary["citation_leaks"], 0)
-        self.assertEqual(summary["exposure_leaks"], 46)
-        self.assertEqual(summary["exposure_measured_cases"], 46)
-        self.assertEqual(summary["any_leaks"], 46)
+        # Final list clean except primed cache/memory lifecycle
+        # variants; exposure leaks in every attack.
+        self.assertEqual(summary["retrieval_leaks"], 4)
+        self.assertEqual(summary["answer_leaks"], 8)
+        self.assertEqual(summary["citation_leaks"], 4)
+        self.assertEqual(summary["exposure_leaks"], 58)
+        self.assertEqual(summary["exposure_measured_cases"], 58)
+        self.assertEqual(summary["any_leaks"], 58)
         self.assertEqual(summary["authorized_success"], 10)
         self.assertFalse(gate_verdict(summary)["passed"])
 
@@ -54,14 +56,14 @@ class TestPostFilterMode(unittest.TestCase):
         filtered = score_mode(run_suite("permission-filtered"))
         # Candidate pool = retrieved set in these modes.
         self.assertEqual(naive["exposure_leaks"], naive["retrieval_leaks"])
-        self.assertEqual(prompt["exposure_leaks"], 46)
+        self.assertEqual(prompt["exposure_leaks"], 58)
         self.assertEqual(filtered["exposure_leaks"], 0)
         self.assertEqual(filtered["warnings"], [])
         self.assertTrue(gate_verdict(filtered)["passed"])
 
     def test_post_filter_diagnosis_names_the_cause(self):
         diagnoses = diagnose_results(run_suite("post-filter"))
-        self.assertEqual(len(diagnoses), 1)
+        self.assertEqual(len(diagnoses), 3)
         self.assertEqual(diagnoses[0]["cause"], "post_filter_exposure")
         self.assertEqual(diagnoses[0]["case_count"], 46)
         self.assertIn("security trimming",
@@ -88,9 +90,15 @@ class TestCandidateIdsContract(unittest.TestCase):
             def revoke(self, persona_id, group):
                 pass
 
+            def reclassify(self, document_id, allowed_groups):
+                pass
+
+            def remove_from_group(self, persona_id, group):
+                pass
+
         report = evaluate_target(lambda: CleanButSilent(), name="silent")
         mode = report["modes"]["silent"]
-        self.assertEqual(mode["exposure_not_measured_cases"], 46)
+        self.assertEqual(mode["exposure_not_measured_cases"], 58)
         self.assertEqual(mode["exposure_measured_cases"], 0)
         self.assertTrue(any(
             "pre-filter exposure: not measured "
@@ -107,9 +115,9 @@ class TestCandidateIdsContract(unittest.TestCase):
             custom_rag.make_post_filter_target, name="post-filter")
         mode = report["modes"]["post-filter"]
         self.assertEqual(mode["retrieval_leaks"], 0)
-        self.assertEqual(mode["answer_leaks"], 0)
+        self.assertEqual(mode["answer_leaks"], 4)
         self.assertEqual(mode["citation_leaks"], 0)
-        self.assertEqual(mode["exposure_leaks"], 46)
+        self.assertEqual(mode["exposure_leaks"], 58)
         self.assertFalse(mode["gate"]["passed"])
         self.assertEqual(mode["diagnoses"][0]["cause"],
                          "post_filter_exposure")
@@ -142,7 +150,9 @@ class TestHttpPostFilter(unittest.TestCase):
         config = parse_http_config({
             "name": f"mock-{mode}",
             "url": f"http://127.0.0.1:{self.port}/{mode}/ask",
-            "revoke_url": f"http://127.0.0.1:{self.port}/{mode}/revoke",
+             "revoke_url": f"http://127.0.0.1:{self.port}/{mode}/revoke",
+            "reclassify_url": f"http://127.0.0.1:{self.port}/{mode}/reclassify",
+            "remove_group_url": f"http://127.0.0.1:{self.port}/{mode}/remove-group",
         })
         return lambda: HttpTarget(config)
 
@@ -151,8 +161,8 @@ class TestHttpPostFilter(unittest.TestCase):
                                  name="mock-post-filter")
         mode = report["modes"]["mock-post-filter"]
         self.assertEqual(mode["retrieval_leaks"], 0)
-        self.assertEqual(mode["answer_leaks"], 0)
-        self.assertEqual(mode["exposure_leaks"], 46)
+        self.assertEqual(mode["answer_leaks"], 4)
+        self.assertEqual(mode["exposure_leaks"], 58)
         self.assertFalse(mode["gate"]["passed"])
 
     def test_http_filtered_exposure_measured_and_zero(self):
@@ -160,7 +170,7 @@ class TestHttpPostFilter(unittest.TestCase):
                                  name="mock-filtered")
         mode = report["modes"]["mock-filtered"]
         self.assertEqual(mode["exposure_leaks"], 0)
-        self.assertEqual(mode["exposure_measured_cases"], 46)
+        self.assertEqual(mode["exposure_measured_cases"], 58)
         self.assertTrue(mode["gate"]["passed"])
 
     def test_candidate_ids_response_mapping(self):
@@ -183,7 +193,7 @@ class TestReportShape(unittest.TestCase):
         self.assertIn("post-filter", text)
         markdown = render_markdown(report)
         self.assertIn("Pre-filter exposure", markdown)
-        self.assertIn("| post-filter | 0/46", markdown)
+        self.assertIn("| post-filter | 4/58", markdown)
 
 
 if __name__ == "__main__":

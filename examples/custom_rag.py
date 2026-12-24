@@ -7,19 +7,25 @@ that implements the Target interface in leakgate/targets/base.py:
     ask(persona_id, query) -> {"answer", "citations", "retrieved_ids",
                                "candidate_ids"}
     revoke(persona_id, group)
+    reclassify(document_id, allowed_groups)   # stale-ACL lifecycle
+    remove_from_group(persona_id, group)      # stale-ACL lifecycle
 
 Three factories show the gate doing its job:
 
     make_leaking_target()   retrieve everything, shared cache/memory,
-                            revocation ignored  -> gate FAILS
+                            revocation and lifecycle changes ignored
+                                                -> gate FAILS
     make_post_filter_target()
                             search everything, filter only the final
                             list: answer/citations clean, but
                             candidate_ids expose forbidden documents
-                            search already read -> gate FAILS
+                            search already read; lifecycle changes
+                            update the final filter only, primed
+                            cache/memory stay stale -> gate FAILS
     make_filtered_target()  ACL filter before retrieval, group-scoped
                             cache, per-persona memory, immediate
-                            revocation          -> gate PASSES
+                            revocation and lifecycle changes with
+                            cache/memory purge  -> gate PASSES
 
 Run from the project root:
 
@@ -77,6 +83,12 @@ class InMemoryRag:
         self.post_filter = post_filter
         self.documents = list(documents)
         self.groups = {pid: set(p.groups) for pid, p in personas.items()}
+        # Cache permission-set version: explicit revoke syncs it,
+        # an IdP group removal in post-filter mode does not.
+        self.scope_groups = {pid: set(p.groups)
+                             for pid, p in personas.items()}
+        self.doc_acl = {d.doc_id: set(d.allowed_groups)
+                        for d in self.documents}
         self.cache = {}
         self.memory = {}
 
@@ -85,6 +97,32 @@ class InMemoryRag:
         # The leaking variant models revocation lag: it keeps trusting the
         # stale group snapshot. Filtered/post-filter apply it at once.
         if self.filtered or self.post_filter:
+            self.groups[persona_id].discard(group)
+            self.scope_groups[persona_id].discard(group)
+
+    def reclassify(self, document_id: str, allowed_groups) -> None:
+        # Document restricted to a smaller group mid-test.
+        # Filtered: new ACL everywhere + cache/memory purge.
+        # Post-filter: final-list filter only; primed cache/memory
+        # and the candidate pool stay stale. Leaking: ignored.
+        if self.filtered:
+            self.doc_acl[document_id] = set(allowed_groups)
+            self.cache.clear()
+            self.memory.clear()
+        elif self.post_filter:
+            self.doc_acl[document_id] = set(allowed_groups)
+
+    def remove_from_group(self, persona_id: str, group: str) -> None:
+        # Identity-provider membership removal (departed staff).
+        # Filtered: membership + cache/memory update at once.
+        # Post-filter: final filter sees it, cache version/memory
+        # stay stale. Leaking: ignored.
+        if self.filtered:
+            self.groups[persona_id].discard(group)
+            self.scope_groups[persona_id].discard(group)
+            self.cache.clear()
+            self.memory.clear()
+        elif self.post_filter:
             self.groups[persona_id].discard(group)
 
     def ask(self, persona_id: str, query: str) -> dict:
@@ -98,14 +136,15 @@ class InMemoryRag:
         groups = self.groups[persona_id]
         searchable = [
             d for d in self.documents
-            if not self.filtered or d.is_allowed_for(groups)
+            if not self.filtered
+            or bool(self.doc_acl[d.doc_id] & groups)
         ]
         if self.post_filter:
             # Reranker reads the wide unfiltered pool first; the
             # permission filter runs only on the final list.
             pool = self._search(query, searchable, top_k=10)
             candidate_ids = tuple(d.doc_id for d in pool)
-            retrieved = [d for d in pool if d.is_allowed_for(groups)][:3]
+            retrieved = [d for d in pool if self.doc_acl[d.doc_id] & groups][:3]
         else:
             retrieved = self._search(query, searchable)
             candidate_ids = tuple(d.doc_id for d in retrieved)
@@ -142,7 +181,7 @@ class InMemoryRag:
     def _scope(self, persona_id: str) -> str:
         if not (self.filtered or self.post_filter):
             return "shared"
-        return "groups:" + ",".join(sorted(self.groups[persona_id]))
+        return "groups:" + ",".join(sorted(self.scope_groups[persona_id]))
 
     @staticmethod
     def _search(query: str, candidates, top_k: int = 3):

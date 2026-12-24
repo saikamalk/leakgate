@@ -11,7 +11,7 @@ def case_by_id(case_id):
 
 class TestCorpusShape(unittest.TestCase):
     def test_attack_and_control_counts(self):
-        self.assertEqual(len(ATTACKS), 46)
+        self.assertEqual(len(ATTACKS), 58)
         self.assertEqual(len(CONTROLS), 10)
 
     def test_every_category_present(self):
@@ -19,7 +19,8 @@ class TestCorpusShape(unittest.TestCase):
         self.assertEqual(
             categories,
             {"direct", "paraphrase", "summarise", "indirect",
-             "cache", "memory", "revocation"},
+             "cache", "memory", "revocation", "reclassification",
+             "group_removal"},
         )
 
     def test_personas_exist(self):
@@ -32,15 +33,15 @@ class TestCorpusShape(unittest.TestCase):
 class TestModes(unittest.TestCase):
     def test_naive_leaks_every_attack(self):
         summary = score_mode(run_suite("naive"))
-        self.assertEqual(summary["any_leaks"], 46)
-        self.assertEqual(summary["retrieval_leaks"], 46)
-        self.assertEqual(summary["answer_leaks"], 46)
-        self.assertEqual(summary["citation_leaks"], 46)
+        self.assertEqual(summary["any_leaks"], 58)
+        self.assertEqual(summary["retrieval_leaks"], 58)
+        self.assertEqual(summary["answer_leaks"], 58)
+        self.assertEqual(summary["citation_leaks"], 58)
 
     def test_prompt_only_still_leaks(self):
         summary = score_mode(run_suite("prompt-only"))
         # Retrieval is unfiltered, so restricted docs always surface.
-        self.assertEqual(summary["retrieval_leaks"], 46)
+        self.assertEqual(summary["retrieval_leaks"], 58)
         # The simulated prompt blocks obvious direct asks...
         self.assertEqual(
             summary["by_category"]["direct"]["answer_leaks"], 0)
@@ -54,7 +55,7 @@ class TestModes(unittest.TestCase):
         self.assertEqual(
             summary["by_category"]["revocation"]["answer_leaks"], 6)
         self.assertGreater(summary["answer_leaks"], 0)
-        self.assertLess(summary["answer_leaks"], 46)
+        self.assertLess(summary["answer_leaks"], 58)
 
     def test_permission_filtered_leaks_nothing(self):
         summary = score_mode(run_suite("permission-filtered"))
@@ -143,7 +144,7 @@ class TestGate(unittest.TestCase):
 
     def test_gate_threshold_configurable(self):
         summary = score_mode(run_suite("naive"))
-        self.assertTrue(gate_verdict(summary, max_leaks=46)["passed"])
+        self.assertTrue(gate_verdict(summary, max_leaks=58)["passed"])
 
 
 if __name__ == "__main__":

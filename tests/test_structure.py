@@ -22,9 +22,9 @@ class TestSubpackageImports(unittest.TestCase):
 
         self.assertIs(ALL_CASES, attacks_all)
         self.assertIs(PERSONAS, personas)
-        self.assertEqual(len(ATTACKS), 46)
+        self.assertEqual(len(ATTACKS), 58)
         self.assertEqual(len(CONTROLS), 10)
-        self.assertEqual(len(ALL_CASES), 56)
+        self.assertEqual(len(ALL_CASES), 68)
         self.assertEqual(len(DOCUMENTS), len(DOCS_BY_ID))
 
     def test_system(self):
@@ -89,7 +89,7 @@ class TestPublicApi(unittest.TestCase):
         )
         for name in leakgate.__all__:
             self.assertTrue(hasattr(leakgate, name), name)
-        self.assertEqual(leakgate.__version__, "0.9.0")
+        self.assertEqual(leakgate.__version__, "0.10.0")
 
 
 if __name__ == "__main__":

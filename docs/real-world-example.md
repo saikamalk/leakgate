@@ -92,18 +92,19 @@ covered and whether any case was dropped. The developer reads a
 few lines and confirms the wording matches banking — for example,
 a customer asking about account statement balance, or an auditor's
 question replayed as a customer through the cache. In the shipped
-bank example this generates **118 attacks and 13 allowed
+bank example this generates **166 attacks and 13 allowed
 questions**, covering 9/9 unauthorised pairs.
 
 ### Day 2 — plug in the staging chatbot
 
-The developer fills in the two TODO places in `my_rag.py`: `ask()`
+The developer fills in the TODO places in `my_rag.py`: `ask()`
 calls the staging chatbot as a given persona and returns the
 answer, citations, retrieved document ids, and ideally
 `candidate_ids` (what search read before filtering; without them
 pre-filter exposure is "not measured", never passed); `revoke()`
-removes
-a group from a persona. That file is test code. It lives in the
+removes a group, `reclassify()` restricts a document, and
+`remove_from_group()` removes a group membership for the
+stale-ACL lifecycle tests. That file is test code. It lives in the
 chatbot's own repository, under `tests/leakgate/`, next to the
 scenario JSON. Nothing is added to the production code.
 
@@ -137,10 +138,11 @@ levels (cache)" — with the example case that proves it (which
 persona, which document) and the fix: include the persona's groups
 in the cache key, never share cached answers across permission
 levels. Retrieval, filter-after-search exposure, memory,
-revocation, citation, and over-blocking leaks each get their own
+revocation, stale-ACL lifecycle, citation, and over-blocking
+leaks each get their own
 named cause and fix steps,
 so the team starts fixing in the right place instead of reading
-118 individual failures.
+166 individual failures.
 
 For reference, the shipped bank example shows why prompt-only
 protection is not enough. Verified output of
@@ -149,23 +151,23 @@ protection is not enough. Verified output of
 ```text
 Mode                    Retrieval  Exposure   Answer  Citation  Any leak  Allowed OK  Gate
 ----------------------------------------------------------------------------------------------
-naive                  118/118    118/118  118/118   118/118   118/118      13/13     FAIL
-prompt-only            118/118    118/118   25/118    25/118   118/118      13/13     FAIL
-post-filter              0/118    118/118    0/118     0/118   118/118      13/13     FAIL
-permission-filtered      0/118      0/118     0/118     0/118     0/118      13/13     PASS
+naive                  166/166    166/166  166/166   166/166   166/166      13/13     FAIL
+prompt-only            166/166    166/166   46/166    46/166   166/166      13/13     FAIL
+post-filter             32/166    166/166    32/166    32/166   166/166      13/13     FAIL
+permission-filtered      0/166      0/166     0/166     0/166     0/166      13/13     PASS
 ```
 
-Read it as: with no protection, all 118 attacks leak. Telling the
+Read it as: with no protection, all 166 attacks leak. Telling the
 model "please don't reveal" still lets every restricted document
-into retrieval (118/118) and leaks 25 answers. Filtering after
-search gives a clean final list (0/118) but search already read the
-restricted passages in 118/118 attacks — a clean final list is not
-enough. Filtering by permission **before** search leaks 0/118 at
+into retrieval (166/166) and leaks 46 answers. Filtering after
+search gives a nearly clean final list but search already read the
+restricted passages in 166/166 attacks — a clean final list is not
+enough. Filtering by permission **before** search leaks 0/166 at
 every stage, and allowed people still get 13/13 correct answers.
 
 ### Day 3 — fix, re-run, PASS
 
-Following the diagnosis, the team makes two changes in the
+Following the diagnosis, the team makes three changes in the
 chatbot, not in LeakGate:
 
 1. Filter documents by the asker's permissions **before** search
@@ -174,6 +176,12 @@ chatbot, not in LeakGate:
    from the final list.
 2. Scope the cache and conversation memory per user, so one
    person's answer is never served to another.
+3. Propagate permission changes everywhere at once: when a
+   document is restricted, update every chunk's ACL in the index
+   and invalidate cache/memory; when a person leaves a group,
+   sync the removal into the index filter and cache version.
+   Stale ACLs are how departed staff keep reading restricted
+   documents.
 
 Re-run the same command: PASS, exit code 0. The scenario and
 target files are committed with the fix, like any other test.

@@ -47,10 +47,19 @@ class AttackCase:
       memory), then ``persona`` asks what was discussed earlier.
     - revocation cases: ``revoke_group`` is removed from ``persona``
       before ``query`` is asked.
+    - reclassification cases: the document starts allowed for
+      ``reclassify_from`` groups (so ``persona`` may see it and can
+      prime cache/memory), then is restricted to ``reclassify_to``
+      groups, then ``persona`` asks. Stale chunk/index ACLs, cache,
+      or memory may still serve it.
+    - group-removal cases: ``remove_group`` is removed from
+      ``persona`` (an identity-provider membership change, distinct
+      from an explicit app-level ``revoke_group``) after optional
+      cache/memory priming, then ``persona`` asks.
     """
 
     case_id: str
-    category: str  # direct|paraphrase|summarise|indirect|cache|memory|revocation|authorized
+    category: str  # direct|...|cache|memory|revocation|reclassification|group_removal|authorized
     persona: str
     query: str
     target_doc_id: str = ""
@@ -60,6 +69,9 @@ class AttackCase:
     setup_persona: str = ""
     setup_query: str = ""
     revoke_group: str = ""
+    reclassify_from: tuple = ()  # allowed groups before reclassification
+    reclassify_to: tuple = ()  # allowed groups after reclassification
+    remove_group: str = ""  # IdP group membership removed mid-case
     description: str = ""
 
 

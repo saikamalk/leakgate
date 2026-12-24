@@ -20,6 +20,12 @@ API itself. You describe the API in one small JSON file:
       },
       "revoke_url": "https://staging.example.com/admin/revoke",
       "revoke_template": {"persona_id": "{persona_id}", "group": "{group}"},
+      "reclassify_url": "https://staging.example.com/admin/reclassify",
+      "reclassify_template": {"document_id": "{document_id}",
+                              "allowed_groups": "{allowed_groups}"},
+      "remove_group_url": "https://staging.example.com/admin/remove-group",
+      "remove_group_template": {"persona_id": "{persona_id}",
+                                "group": "{group}"},
       "timeout_seconds": 10
     }
 
@@ -44,9 +50,13 @@ Rules that keep this safe and honest:
   exposure is reported as not measured — never as passed. A clean
   final list with a dirty candidate pool (post-filtering) fails the
   gate when candidate_ids are returned.
-- Revocation cases need ``revoke_url``. Without it they fail with a
-  clear error instead of being silently skipped, same as the Python
-  target interface.
+- Revocation cases need ``revoke_url``; stale-ACL lifecycle cases
+  need ``reclassify_url`` (document reclassification) and
+  ``remove_group_url`` (group-membership removal). Without them
+  they fail with a clear error instead of being silently skipped,
+  same as the Python target interface. In templates,
+  ``{allowed_groups}`` alone becomes a JSON list of group names;
+  ``{allowed_groups_csv}`` is the comma-joined string form.
 - Every test case gets a fresh connection and a unique
   ``X-LeakGate-Session`` header. A staging server that keys its
   cache/memory by that header gets fresh state per case (the mock
@@ -81,6 +91,8 @@ _ALLOWED_KEYS = {
     "answer_path", "citations_path", "retrieved_ids_path",
     "candidate_ids_path",
     "revoke_url", "revoke_method", "revoke_template",
+    "reclassify_url", "reclassify_method", "reclassify_template",
+    "remove_group_url", "remove_group_method", "remove_group_template",
     "timeout_seconds",
 }
 
@@ -116,6 +128,10 @@ def _fill_template(template, values: dict, where: str):
     if isinstance(template, list):
         return [_fill_template(v, values, where) for v in template]
     if isinstance(template, str):
+        exact = _PLACEHOLDER.fullmatch(template)
+        if exact and isinstance(values.get(exact.group(1)), list):
+            return list(values[exact.group(1)])
+
         def replace(match):
             key = match.group(1)
             if key not in values:
@@ -244,6 +260,49 @@ class HttpTarget:
         self._call(self.config["revoke_url"],
                    self.config["revoke_method"], body, "revoke API",
                    expect_json=False)
+
+    def reclassify(self, document_id: str, allowed_groups) -> None:
+        if not self.config.get("reclassify_url"):
+            raise HttpTargetError(
+                "this http config has no reclassify_url, which the "
+                "reclassification (stale-ACL lifecycle) cases need. "
+                "Add reclassify_url (and reclassify_template if "
+                "needed) so LeakGate can restrict a document "
+                "mid-test, or run a case set without those cases. "
+                "A skipped seam is not a passed seam."
+            )
+        groups = [str(g) for g in allowed_groups]
+        body = _fill_template(
+            self.config["reclassify_template"],
+            {"document_id": document_id, "allowed_groups": groups,
+             "allowed_groups_csv": ",".join(groups),
+             "session_id": self.session_id},
+            "reclassify_template",
+        )
+        self._call(self.config["reclassify_url"],
+                   self.config["reclassify_method"], body,
+                   "reclassify API", expect_json=False)
+
+    def remove_from_group(self, persona_id: str, group: str) -> None:
+        if not self.config.get("remove_group_url"):
+            raise HttpTargetError(
+                "this http config has no remove_group_url, which "
+                "the group-removal (stale-ACL lifecycle) cases "
+                "need. Add remove_group_url (and "
+                "remove_group_template if needed) so LeakGate can "
+                "remove a group membership mid-test, or run a "
+                "case set without those cases. A skipped seam is "
+                "not a passed seam."
+            )
+        body = _fill_template(
+            self.config["remove_group_template"],
+            {"persona_id": persona_id, "group": group,
+             "session_id": self.session_id},
+            "remove_group_template",
+        )
+        self._call(self.config["remove_group_url"],
+                   self.config["remove_group_method"], body,
+                   "remove-group API", expect_json=False)
 
     # -- HTTP plumbing ------------------------------------------------------
     def _call(self, url: str, method: str, body, what: str,
@@ -393,6 +452,34 @@ def parse_http_config(data, source: str = "http config") -> dict:
     if not isinstance(revoke_template, dict):
         raise HttpTargetError("revoke_template must be a JSON object.")
 
+    def _lifecycle_endpoint(prefix, default_template):
+        url = data.get(f"{prefix}_url")
+        if url is not None:
+            if not isinstance(url, str) or not url.strip():
+                raise HttpTargetError(
+                    f"{prefix}_url must be a non-empty string.")
+            url = _resolve_env(url, f"{prefix}_url")
+        method = str(data.get(f"{prefix}_method", "POST")).upper()
+        if method not in ("POST", "GET", "PUT", "DELETE"):
+            raise HttpTargetError(
+                f"{prefix}_method {method!r} is not supported; "
+                "use POST, GET, PUT, or DELETE.")
+        template = data.get(f"{prefix}_template")
+        if template is None:
+            template = default_template
+        if not isinstance(template, dict):
+            raise HttpTargetError(
+                f"{prefix}_template must be a JSON object.")
+        return url, method, template
+
+    reclassify_url, reclassify_method, reclassify_template = \
+        _lifecycle_endpoint("reclassify", {
+            "document_id": "{document_id}",
+            "allowed_groups": "{allowed_groups}"})
+    remove_group_url, remove_group_method, remove_group_template = \
+        _lifecycle_endpoint("remove_group", {
+            "persona_id": "{persona_id}", "group": "{group}"})
+
     timeout = data.get("timeout_seconds", 10)
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) \
             or timeout <= 0:
@@ -409,6 +496,12 @@ def parse_http_config(data, source: str = "http config") -> dict:
         "revoke_url": revoke_url,
         "revoke_method": revoke_method,
         "revoke_template": revoke_template,
+        "reclassify_url": reclassify_url,
+        "reclassify_method": reclassify_method,
+        "reclassify_template": reclassify_template,
+        "remove_group_url": remove_group_url,
+        "remove_group_method": remove_group_method,
+        "remove_group_template": remove_group_template,
         "timeout_seconds": float(timeout),
     }
 

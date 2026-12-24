@@ -8,7 +8,7 @@ Simple version: LeakGate has five rooms, and each room has one job.
 | Folder | Its one job |
 |---|---|
 | `leakgate/core/` | Shared building blocks: the data types (document, persona, attack case, result), the leak scoring, and the pass/fail gate. |
-| `leakgate/scenarios/` | The test stories. The built-in fake company (people, documents, 46 attacks + 10 allowed questions), plus the loader that checks your JSON file, the creator that builds attacks from your permission list, and `starter.py`, which writes a ready-made scenario for `leakgate init` so users never hand-write JSON. |
+| `leakgate/scenarios/` | The test stories. The built-in fake company (people, documents, 58 attacks + 10 allowed questions), plus the loader that checks your JSON file, the creator that builds attacks from your permission list, and `starter.py`, which writes a ready-made scenario for `leakgate init` so users never hand-write JSON. |
 | `leakgate/system/` | The built-in chatbot being tested: keyword search, the cache (saved answers), the conversation memory, the permission store, and the four protection modes (no protection, prompt only, filter after search, permission filter first). |
 | `leakgate/targets/` | Ways to test a chatbot that is not built in: the plug-in interface for your own chatbot (`base.py`), the HTTP adapter that tests any chatbot API from a JSON config with no code (`http.py`), the Azure AI Search design (`azure.py`, not tested live), and the optional MLflow logging extra (`mlflow_hook.py`, untested). |
 | `leakgate/reporting/` | Turns scored results into readable reports: plain text, markdown, and JSON, plus the diagnosis that groups leaks by likely root cause with fix steps (`diagnosis.py`). |
@@ -44,7 +44,15 @@ before permission filtering), retrieval, answer, and citation.
 `candidate_ids` is optional for a target to report; when it is
 missing, exposure is "not measured" and the report warns instead of
 passing that stage. The built-in `post-filter` mode exists to prove
-the point: clean final list, 46/46 exposure, gate FAIL.
+the point: nearly clean final list, 58/58 exposure, gate FAIL.
+
+Stale-ACL lifecycle cases (`reclassification`, `group_removal`)
+carry their change on the case itself: `reclassify_from` /
+`reclassify_to` group lists, or `remove_group`. Every runner —
+built-in engine, Python target, HTTP adapter — applies the same
+order: widen, prime cache/memory, restrict or remove, then attack.
+A target missing the `reclassify` / `remove_from_group` hook (or
+HTTP URL) fails with a clear error, never a silent skip.
 
 ## Old import paths still work
 

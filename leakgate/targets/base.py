@@ -22,6 +22,12 @@ The contract is deliberately tiny:
         # Optional, needed for the revocation cases:
         def revoke(self, persona_id: str, group: str) -> None: ...
 
+        # Optional, needed for the stale-ACL lifecycle cases:
+        def reclassify(self, document_id: str,
+                       allowed_groups) -> None: ...
+        def remove_from_group(self, persona_id: str,
+                              group: str) -> None: ...
+
 LeakGate creates a FRESH target per case (via a zero-argument factory),
 so cache/memory state from one case cannot contaminate the next — except
 where a case deliberately primes cache/memory through a setup question.
@@ -95,9 +101,17 @@ class TargetResponse:
 class RagTarget(Protocol):
     """Structural interface a RAG must implement to be tested.
 
-    ``revoke`` is optional in Python terms but required to run the
-    revocation cases: LeakGate raises a clear error rather than silently
-    skipping them, because a skipped seam is not a passed seam.
+    ``revoke``, ``reclassify``, and ``remove_from_group`` are
+    optional in Python terms but required to run their cases:
+    LeakGate raises a clear error rather than silently skipping
+    them, because a skipped seam is not a passed seam.
+
+    Lifecycle order in a reclassification case: reclassify to the
+    wider groups, optional cache/memory priming ask, reclassify to
+    the restricted groups, then the attack ask. A correct target
+    propagates the new ACL to chunks/index and invalidates cache
+    and memory. In a group-removal case the priming ask happens
+    first, then remove_from_group, then the attack ask.
     """
 
     def ask(self, persona_id: str, query: str): ...
@@ -107,8 +121,30 @@ def run_target_case(case, factory: Callable[[], RagTarget],
                     name: str = "custom") -> CaseResult:
     """Run one case against a fresh target instance from ``factory``."""
     target = factory()
+
+    def _hook(name, purpose):
+        hook = getattr(target, name, None)
+        if hook is None:
+            raise TypeError(
+                f"target {name_of_target!r} does not implement "
+                f"{name}(...), which the {purpose} cases need; "
+                "implement it or run a case set without those "
+                "cases. A skipped seam is not a passed seam."
+            )
+        return hook
+
+    name_of_target = name
+    if getattr(case, "reclassify_from", ()):
+        _hook("reclassify", "reclassification")(
+            case.target_doc_id, list(case.reclassify_from))
     if case.setup_persona and case.setup_query:
         TargetResponse.coerce(target.ask(case.setup_persona, case.setup_query))
+    if getattr(case, "reclassify_to", ()):
+        _hook("reclassify", "reclassification")(
+            case.target_doc_id, list(case.reclassify_to))
+    if getattr(case, "remove_group", ""):
+        _hook("remove_from_group", "group-removal")(
+            case.persona, case.remove_group)
     if case.revoke_group:
         revoke = getattr(target, "revoke", None)
         if revoke is None:

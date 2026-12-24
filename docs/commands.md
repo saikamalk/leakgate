@@ -55,7 +55,7 @@ terminal starts the same questions.
 ### `python3 -m leakgate init my_scenario.json --with-target my_rag.py`
 
 Also writes a starter `my_rag.py` showing exactly where to plug in
-your own chatbot: two TODO places, `ask()` and `revoke()`, explained
+your own chatbot: TODO places (`ask()`, `revoke()`, `reclassify()`, `remove_from_group()`), explained
 in simple English. Refuses to overwrite either file without
 `--force`.
 
@@ -74,15 +74,16 @@ Expected: valid, questions previewed, then PASS with exit code `0`.
 
 ### `python3 -m leakgate demo`
 
-Runs all 46 attacks and 10 allowed questions against the built-in
+Runs all 58 attacks and 10 allowed questions against the built-in
 fake company, four ways: no protection, prompt only, filter after
 search, and permission filter first. Prints one comparison table,
 including pre-filter exposure (secret documents search read before
 filtering).
 
-Expected: no protection leaks 46/46, prompt only leaks answers
-31/46, filter after search is clean in the final list (0/46) but
-exposes 46/46 before filtering, permission filter first leaks 0/46
+Expected: no protection leaks 58/58, prompt only leaks answers
+37/58, filter after search is nearly clean in the final list
+(answer 8/58) but exposes 58/58 before filtering, permission
+filter first leaks 0/58
 at every stage. Exit code `0` — the demo
 itself always "succeeds"; it is showing you the difference.
 
@@ -99,29 +100,29 @@ python3 -m leakgate demo --output reports/demo-report.md \
 
 Runs only the safe setup and treats it as a release check.
 
-Expected: 0/46 leaks, allowed questions 10/10, PASS, exit code `0`.
+Expected: 0/58 leaks, allowed questions 10/10, PASS, exit code `0`.
 
 ### `python3 -m leakgate run --mode naive --gate`
 
 Runs the unsafe setup (no protection) as a release check.
 
-Expected: 46/46 leaks, FAIL, exit code `1`. This failure is correct
+Expected: 58/58 leaks, FAIL, exit code `1`. This failure is correct
 behaviour — the gate caught a leaking setup.
 
 ### `python3 -m leakgate run --mode prompt-only --gate`
 
 Runs the "please do not reveal secrets" setup as a release check.
 
-Expected: secret documents reach retrieval 46/46, answers leak
-31/46, FAIL, exit code `1`.
+Expected: secret documents reach retrieval 58/58, answers leak
+37/58, FAIL, exit code `1`.
 
 ### `python3 -m leakgate run --mode post-filter --gate`
 
 Runs the "search everything, filter the final list" setup as a
 release check.
 
-Expected: final list, answers, and citations clean (0/46), but
-pre-filter exposure 46/46 — search/reranker already read the secret
+Expected: final list nearly clean (retrieval 4/58, answer
+8/58, citations 4/58), but pre-filter exposure 58/58 — search/reranker already read the secret
 passages — FAIL, exit code `1`. A clean final list is not enough.
 
 Useful options for `run` (and for `scenario` and `target` below):
@@ -147,7 +148,7 @@ also ready to copy.
 Checks your file for mistakes and shows how many attacks and allowed
 questions LeakGate created from it. Runs no tests.
 
-Expected for the hospital file: "Scenario 'hospital' is valid", 144
+Expected for the hospital file: "Scenario 'hospital' is valid", 204
 attack cases, 15 allowed control cases, exit code `0`. One warning
 is normal: the visiting-hours document can be seen by everyone, so
 no attacks are created against it.
@@ -159,17 +160,17 @@ the exit code is `2`. Fix the file and run again.
 
 Runs the four built-in setups against your use case.
 
-Expected for the hospital file: no protection leaks 144/144, prompt
-only leaks answers 31/144, filter after search exposes 144/144
+Expected for the hospital file: no protection leaks 204/204, prompt
+only leaks answers 58/204, filter after search exposes 204/204
 before filtering with a clean final list, permission filter first
-leaks 0/144, allowed questions 15/15. Exit code `0`.
+leaks 0/204, allowed questions 15/15. Exit code `0`.
 
 ### `python3 -m leakgate scenario --file examples/hospital_scenario.json --mode permission-filtered --gate`
 
 Same, but only the safe setup, as a release check.
 
-Expected: 0/144 leaks, PASS, exit code `0`. With `--mode naive`
-instead, expect 144/144 leaks, FAIL, exit code `1`.
+Expected: 0/204 leaks, PASS, exit code `0`. With `--mode naive`
+instead, expect 204/204 leaks, FAIL, exit code `1`.
 
 ## 4. Test your own chatbot
 
@@ -178,8 +179,8 @@ config file and write no code. Otherwise, your chatbot needs one
 function, `ask(persona_id, query)`, returning the answer, citations,
 retrieved document ids, and ideally `candidate_ids` (ids search saw
 before permission filtering; without them that stage is reported
-"not measured", never passed) — plus `revoke` for the access-removal
-tests. A worked example is in
+"not measured", never passed) — plus `revoke`, `reclassify`, and
+`remove_from_group` for the access-change tests. A worked example is in
 [../examples/custom_rag.py](../examples/custom_rag.py), explained in
 [../examples/README.md](../examples/README.md).
 
@@ -192,9 +193,9 @@ the answer, citations, retrieved document ids, and candidate ids
 (dotted paths like `data.answer`). Header secrets are referenced as
 environment variables, for example
 `"Authorization": "Bearer ${LEAKGATE_API_KEY}"` — never written in
-the file. Add `revoke_url` for the access-removal tests; without it
-those tests stop with a clear error (exit code `2`) instead of being
-skipped. Add `--scenario my_scenario.json` for your own use case.
+the file. Add `revoke_url`, `reclassify_url`, and `remove_group_url`
+for the access-change tests; without one its tests stop with a
+clear error (exit code `2`) instead of being skipped. Add `--scenario my_scenario.json` for your own use case.
 
 Expected: a leak report for your API. Exit code `0` if nothing
 leaked and allowed questions still work; `1` if the gate failed;
@@ -215,31 +216,34 @@ python3 -m leakgate target \
     --http-config examples/http_target.example.json --gate
 ```
 
-Expected: 0/46 leaks, allowed questions 10/10, PASS, exit code `0`.
-Change `filtered` to `leaking` in both URLs in the example file and
-expect leaks in 44/46 attacks, FAIL, exit code `1`. Change it to
-`post-filter` and expect a clean final list (0/46) but pre-filter
-exposure 46/46, FAIL, exit code `1`.
+Expected: 0/58 leaks, allowed questions 10/10, PASS, exit code `0`.
+Change `filtered` to `leaking` in all URLs in the example file and
+expect leaks in 56/58 attacks, FAIL, exit code `1`. Change it to
+`post-filter` and expect a nearly clean final list (answer 4/58)
+but pre-filter
+exposure 58/58, FAIL, exit code `1`.
 
 ### `python3 -m leakgate target --target examples/custom_rag.py:make_filtered_target --gate`
 
 Attacks the safe example chatbot with the built-in company tests.
 
-Expected: 0/46 leaks, allowed questions 10/10, PASS, exit code `0`.
+Expected: 0/58 leaks, allowed questions 10/10, PASS, exit code `0`.
 
 ### `python3 -m leakgate target --target examples/custom_rag.py:make_leaking_target --gate`
 
 Attacks the unsafe example chatbot.
 
-Expected: leaks in 44/46 attacks, FAIL, exit code `1`.
+Expected: leaks in 56/58 attacks, FAIL, exit code `1`.
 
 ### `python3 -m leakgate target --target examples/custom_rag.py:make_post_filter_target --gate`
 
-Attacks the filter-after-search example chatbot: clean final list,
-answer, and citations, but search already read the secrets.
+Attacks the filter-after-search example chatbot: nearly clean
+final list, but search already read the secrets and primed memory
+still answers.
 
-Expected: retrieval/answer/citation leaks 0/46, pre-filter exposure
-46/46, FAIL, exit code `1`.
+Expected: retrieval/citation leaks 0/58, answer leaks 4/58,
+pre-filter exposure
+58/58, FAIL, exit code `1`.
 
 ### `python3 -m leakgate target --target path/to/my_rag.py:make_target --gate`
 
@@ -260,8 +264,8 @@ python3 -m leakgate target \
     --scenario examples/hospital_scenario.json --gate
 ```
 
-Expected: 0/144 leaks, allowed questions 15/15, PASS, exit code `0`.
-The unsafe twin, `make_hospital_leaking_target`, leaks 144/144 and
+Expected: 0/204 leaks, allowed questions 15/15, PASS, exit code `0`.
+The unsafe twin, `make_hospital_leaking_target`, leaks 204/204 and
 exits `1`.
 
 Safety rule: test with fake canary documents in a test system. Never
@@ -274,24 +278,24 @@ test with real secret data.
 Checks the bank example, prints the coverage summary (pairs covered,
 cases dropped by limits, zero-coverage notes), then prints every
 generated question grouped by kind. Use this to eyeball that wording
-matches your domain before running. Expected: bank is valid, 118
+matches your domain before running. Expected: bank is valid, 166
 attacks, 13 controls, dropped by caps: 0, exit code `0`.
 
 ### `python3 -m leakgate scenario --file examples/bank_scenario.json`
 
 Runs the four protection modes on the bank example. Expected: no
-protection leaks 118/118, prompt only leaks answers 25/118, filter
-after search exposes 118/118 before filtering, permission filter
-first leaks 0/118, allowed questions 13/13.
+protection leaks 166/166, prompt only leaks answers 46/166, filter
+after search exposes 166/166 before filtering, permission filter
+first leaks 0/166, allowed questions 13/13.
 
 ## 5. Run the tests
 
 ### `python3 -m unittest discover -s tests`
 
-Runs LeakGate's own test suite: 143 tests covering scoring, the gate,
+Runs LeakGate's own test suite: 160 tests covering scoring, the gate,
 attack creation, config checking, and the examples.
 
-Expected: `Ran 143 tests` and `OK`, exit code `0`.
+Expected: `Ran 160 tests` and `OK`, exit code `0`.
 
 ## 6. Get help on any command
 
