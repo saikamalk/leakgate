@@ -304,9 +304,15 @@ from what it found.
    like this to your workflow file:
 
    ```yaml
-   - name: LeakGate — fail the build if restricted documents leak
-     run: python3 -m leakgate target --target path/to/my_rag.py:make_target --gate
+   - uses: saikamalk/leakgate@v1
+     with:
+       target: path/to/my_rag.py:make_target
+       scenario: tests/leakgate/my_scenario.json  # optional
    ```
+
+   Or `http-config: tests/leakgate/http_target.json` instead of
+   `target` for an HTTP chatbot. The report lands in the workflow
+   run summary.
 
    If LeakGate exits `1`, the step fails and the release stops.
    That is the whole point: leaks are caught by a machine, before

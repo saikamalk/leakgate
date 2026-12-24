@@ -55,8 +55,10 @@ happens.** This file is a plan, not permission.
    (`assets/demo.gif`); confirm it renders after the push.
 4. **Pin plan:** pin FieldLock, LeakGate, and Acme on the GitHub
    profile; unpin Hmlet, which reads like a take-home assignment.
-5. **Optional PyPI publish:** `pip install leakgate`. Check the name
-   is free first. Use a project-scoped token only.
+5. **PyPI publish:** distribution name `rag-leakgate` (plain
+   `leakgate` is taken by an unrelated project; import + CLI stay
+   `leakgate`). Sai chose the name 2026-12-24. Use a project-scoped
+   token only; upload is Sai/parent step.
 6. **Optional LinkedIn post:** draft first; Sai approves the exact
    text before posting. Honest framing: measured demo on fake data,
    prompt-only is a simulation, prior art exists, no world-first

@@ -1,0 +1,54 @@
+name: LeakGate
+description: Attack your document chatbot as the wrong users and fail the build if restricted documents leak.
+author: Sai Kamal Kumar Kadarla
+branding:
+  icon: shield
+  color: red
+inputs:
+  scenario:
+    description: Your scenario JSON file. Empty uses the built-in example company.
+    required: false
+    default: ""
+  mode:
+    description: Built-in protection mode to gate (naive, prompt-only, post-filter, permission-filtered, all). Ignored when target or http-config is set.
+    required: false
+    default: permission-filtered
+  target:
+    description: "Your chatbot factory, e.g. path/to/my_rag.py:make_target"
+    required: false
+    default: ""
+  http-config:
+    description: JSON file describing your chatbot HTTP API.
+    required: false
+    default: ""
+  python-version:
+    description: Python version to run LeakGate with.
+    required: false
+    default: "3.12"
+  max-leaks:
+    description: Leaking attacks allowed before the gate fails.
+    required: false
+    default: "0"
+  min-authorized-success:
+    description: Minimum allowed-answer success rate (0 to 1).
+    required: false
+    default: "0.8"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install LeakGate from this action
+      shell: bash
+      run: python -m pip install "$GITHUB_ACTION_PATH"
+    - name: Run LeakGate gate
+      shell: bash
+      env:
+        INPUT_SCENARIO: ${{ inputs.scenario }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_HTTP_CONFIG: ${{ inputs.http-config }}
+        INPUT_MAX_LEAKS: ${{ inputs.max-leaks }}
+        INPUT_MIN_AUTHORIZED_SUCCESS: ${{ inputs.min-authorized-success }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/run-action.sh"

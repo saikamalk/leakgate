@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "leakgate"
+name = "rag-leakgate"
 version = "0.11.0"
 description = "Permission-aware RAG leakage tester: attacks a RAG as different personas and fails the build if restricted facts leak through retrieval, citations, cache, memory, revocation lag, or stale ACLs."
 readme = "README.md"
@@ -20,6 +20,10 @@ classifiers = [
     "Topic :: Security",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
+
+[project.urls]
+Homepage = "https://github.com/saikamalk/leakgate"
+Repository = "https://github.com/saikamalk/leakgate"
 
 [project.scripts]
 leakgate = "leakgate.cli:main"

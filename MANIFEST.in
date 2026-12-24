@@ -1,0 +1,6 @@
+include README.md LICENSE action.yml
+recursive-include docs *.md
+recursive-include examples *.py *.json *.md
+recursive-include scripts *.sh
+global-exclude *.pyc
+prune tests

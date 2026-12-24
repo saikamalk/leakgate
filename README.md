@@ -162,8 +162,10 @@ The one thing you must check yourself is `allowed_groups` — who may
 see each document. Only you know your permissions, and LeakGate
 cannot guess them safely. Everything else is generated.
 
-Optional: `pip install -e .` gives you a shorter `leakgate` command.
-The core uses only the Python standard library.
+Install from PyPI with `pip install rag-leakgate` — the package is
+called **rag-leakgate** there (plain `leakgate` was taken), but the
+command and import stay `leakgate`. From a clone, `pip install -e .`
+does the same. The core uses only the Python standard library.
 
 ## Three paths
 
@@ -296,6 +298,30 @@ filtering). Without them, that stage is reported **not measured** —
 never as passed. Safety rule: test with fake canary documents in a
 test system, never with real secret data.
 
+## Use in CI (GitHub Action)
+
+Add three lines to your workflow. LeakGate attacks your chatbot on
+every pull request and fails the build if a restricted document
+leaks — like a unit test, but for permissions:
+
+```yaml
+- uses: saikamalk/leakgate@v1
+  with:
+    target: path/to/my_rag.py:make_target   # your chatbot
+    scenario: tests/leakgate/my_scenario.json  # optional: your documents/people
+```
+
+No Python wrapper? Point it at your HTTP API instead:
+`http-config: tests/leakgate/http_target.json`. No inputs at all
+runs the built-in example company in permission-filtered mode.
+Other inputs: `mode`, `python-version`, `max-leaks`,
+`min-authorized-success`. The report is added to the workflow run
+summary, and a leak makes the step fail. Until the PyPI release,
+the action installs LeakGate from its own checkout, so there is
+nothing extra to install. (`pip install rag-leakgate` also works
+outside GitHub Actions.) Safety rule stays: fake canary documents
+in a test system, never real secrets in CI.
+
 ## Honest limits
 
 Please read these before quoting the numbers.
@@ -360,7 +386,7 @@ leakgate/
   reporting/    text, markdown, and JSON reports, plus diagnosis
   cli.py        the commands: init, demo, run, scenario, validate, target
 examples/       example chatbot, mock API server, hospital/bank cases
-tests/          186 tests
+tests/          189 tests
 docs/           plain-English guides (see below)
 reports/        the generated demo report (markdown and JSON)
 ```

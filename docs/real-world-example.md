@@ -194,7 +194,7 @@ Five lines in the chatbot repository's GitHub Actions workflow
 ```yaml
       - name: LeakGate permission check
         run: |
-          pip install git+https://github.com/saikamalk/leakgate.git
+          pip install rag-leakgate
           python3 -m leakgate target \
             --target tests/leakgate/my_rag.py:make_target \
             --scenario tests/leakgate/bank_scenario.json --gate
