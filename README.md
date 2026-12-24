@@ -54,8 +54,8 @@ if a restricted document leaks. Optional inputs: `scenario`
 a Python wrapper), `mode`, `python-version`, `max-leaks`,
 `min-authorized-success`. No inputs runs the built-in example in
 permission-filtered mode. The report is added to the workflow run
-summary. Until the PyPI release, the action installs LeakGate from
-its own checkout, so there is nothing extra to install. Safety
+summary. The action installs LeakGate from its own checkout, so
+there is nothing extra to install. Locally: `pip install rag-leakgate`. Safety
 rule: fake canary documents in a test system, never real secrets
 in CI.
 
@@ -162,10 +162,9 @@ The one thing you must check yourself is `allowed_groups` — who may
 see each document. Only you know your permissions, and LeakGate
 cannot guess them safely. Everything else is generated.
 
-PyPI release is prepared as **rag-leakgate** (plain `leakgate` was
-taken; command and import stay `leakgate`) but is **not uploaded
-yet** — until then, install from a clone with `pip install -e .`.
-After publish, `pip install rag-leakgate` will work the same way. The core uses only the Python standard library.
+Install from PyPI: `pip install rag-leakgate` (plain `leakgate` was
+taken; command and import stay `leakgate`). The core uses only the
+Python standard library.
 
 ## Three paths
 
