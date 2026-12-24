@@ -304,7 +304,7 @@ from what it found.
    like this to your workflow file:
 
    ```yaml
-   - uses: saikamalk/leakgate@v1
+   - uses: saikamalk/leakgate@main
      with:
        target: path/to/my_rag.py:make_target
        scenario: tests/leakgate/my_scenario.json  # optional

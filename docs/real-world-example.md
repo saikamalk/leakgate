@@ -189,7 +189,9 @@ target files are committed with the fix, like any other test.
 ### Day 4 — put it in CI so it stays fixed
 
 Five lines in the chatbot repository's GitHub Actions workflow
-(adjust the install line to how your team installs LeakGate):
+(install line shown for after the PyPI upload; until then use the
+`uses: saikamalk/leakgate@main` Action from the README, which
+installs from its own checkout):
 
 ```yaml
       - name: LeakGate permission check

@@ -5,7 +5,7 @@ until Sai approves the wording and the project is public.**
 
 Every number is from the verified demo
 ([../reports/demo-report.md](../reports/demo-report.md)): 58 attacks,
-10 allowed questions, fake company data, 186 passing tests.
+10 allowed questions, fake company data, 189 passing tests.
 Real-LLM measured run (Azure OpenAI `gpt-4.1-mini-2025-04-14`,
 24 Dec 2026, temperature 0) completed: prompt-only answer leaks
 30/58, citation leaks 30/58, exposure/retrieval 58/58;
@@ -46,7 +46,7 @@ no new model calls).
 > stale-ACL lifecycle), versus 0/58 with ACL filtering before
 > retrieval, group-scoped caching, and per-persona memory;
 > filtering only after search also failed, on 58/58 pre-filter
-> exposure despite a nearly clean final list; 186 unit tests,
+> exposure despite a nearly clean final list; 189 unit tests,
 > offline reproducible demo.
 
 Pick one. Shorten further if the résumé needs the space. Keep the

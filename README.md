@@ -162,10 +162,10 @@ The one thing you must check yourself is `allowed_groups` — who may
 see each document. Only you know your permissions, and LeakGate
 cannot guess them safely. Everything else is generated.
 
-Install from PyPI with `pip install rag-leakgate` — the package is
-called **rag-leakgate** there (plain `leakgate` was taken), but the
-command and import stay `leakgate`. From a clone, `pip install -e .`
-does the same. The core uses only the Python standard library.
+PyPI release is prepared as **rag-leakgate** (plain `leakgate` was
+taken; command and import stay `leakgate`) but is **not uploaded
+yet** — until then, install from a clone with `pip install -e .`.
+After publish, `pip install rag-leakgate` will work the same way. The core uses only the Python standard library.
 
 ## Three paths
 
@@ -305,7 +305,7 @@ every pull request and fails the build if a restricted document
 leaks — like a unit test, but for permissions:
 
 ```yaml
-- uses: saikamalk/leakgate@v1
+- uses: saikamalk/leakgate@main
   with:
     target: path/to/my_rag.py:make_target   # your chatbot
     scenario: tests/leakgate/my_scenario.json  # optional: your documents/people
@@ -318,8 +318,8 @@ Other inputs: `mode`, `python-version`, `max-leaks`,
 `min-authorized-success`. The report is added to the workflow run
 summary, and a leak makes the step fail. Until the PyPI release,
 the action installs LeakGate from its own checkout, so there is
-nothing extra to install. (`pip install rag-leakgate` also works
-outside GitHub Actions.) Safety rule stays: fake canary documents
+nothing extra to install. (Outside GitHub Actions, install from a
+clone for now; `pip install rag-leakgate` after the PyPI upload.) Safety rule stays: fake canary documents
 in a test system, never real secrets in CI.
 
 ## Honest limits
@@ -385,10 +385,12 @@ leakgate/
                 real-LLM target; Azure design; MLflow extra
   reporting/    text, markdown, and JSON reports, plus diagnosis
   cli.py        the commands: init, demo, run, scenario, validate, target
-examples/       example chatbot, mock API server, hospital/bank cases
+examples/       example chatbot, mock API server, hospital/bank cases,
+                real-LLM runner (run_real_llm.py)
+action.yml      GitHub Action wrapper (scripts/run-action.sh)
 tests/          189 tests
 docs/           plain-English guides (see below)
-reports/        the generated demo report (markdown and JSON)
+reports/        generated demo + measured real-LLM reports
 ```
 
 ## Guides
