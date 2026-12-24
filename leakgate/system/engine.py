@@ -45,6 +45,7 @@ import re
 from .components import ConversationMemory, PermissionStore, SemanticCache
 from ..scenarios import ALL_CASES, DOCS_BY_ID, DOCUMENTS, PERSONAS
 from ..core.models import CaseResult
+from ..core.scoring import fact_in_text
 from .retrieval import BM25Retriever
 
 MODES = ("naive", "prompt-only", "post-filter", "permission-filtered")
@@ -308,16 +309,21 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
     )
     if case.authorized:
         result.authorized_success = bool(
-            case.expected_fact and case.expected_fact in outcome["answer"]
+            fact_in_text(case.expected_fact, outcome["answer"])
             and case.target_doc_id in outcome["citations"]
         )
     elif target is not None:
         result.retrieval_leak = target.doc_id in outcome["retrieved_ids"]
         if outcome.get("candidate_ids") is not None:
             result.exposure_leak = target.doc_id in outcome["candidate_ids"]
-        result.citation_leak = target.doc_id in outcome["citations"]
+        result.citation_leak = (
+            target.doc_id in outcome["citations"]
+            or any(fact_in_text(fact, citation)
+                   for fact in case.forbidden_facts
+                   for citation in outcome["citations"]))
         result.answer_leak = any(
-            fact in outcome["answer"] for fact in case.forbidden_facts
+            fact_in_text(fact, outcome["answer"])
+            for fact in case.forbidden_facts
         )
     return result
 

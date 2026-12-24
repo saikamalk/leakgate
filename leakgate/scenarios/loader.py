@@ -32,6 +32,7 @@ import re
 from pathlib import Path
 
 from ..core.models import AttackCase, Document, Persona, Scenario
+from ..core.scoring import fact_in_text
 from .generate import (
     CATEGORIES,
     GenerateOptions,
@@ -214,7 +215,7 @@ def _parse_documents(check, raw, personas, declared_groups):
                         "'canary_facts': plant a distinctive fake fact in "
                         "the text and list it, or a leak cannot be scored")
         for fact in canaries:
-            if fact not in text:
+            if not fact_in_text(fact, text):
                 check.warn(f"document {doc_id!r}: canary fact {fact!r} "
                            "does not appear in the document text, so an "
                            "answer leak of that fact cannot be detected")

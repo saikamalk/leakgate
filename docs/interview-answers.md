@@ -40,9 +40,21 @@ intent than my simulation, but it is still probabilistic. A security
 boundary cannot be probabilistic. Enforce permissions before search,
 with code. Use the prompt as a second layer, never the only one.
 
-Be honest if asked: prompt-only mode is a simple simulation, not a
-real AI model. It shows the mechanism. It does not measure one
-specific model's leak rate.
+Be honest if asked: prompt-only mode in the demo is a simple
+simulation, not a real AI model. It shows the mechanism. I then
+measured the same 58 attacks on a real Azure OpenAI model
+(`gpt-4.1-mini-2025-04-14`, temperature 0, exact prompt recorded,
+24 Dec 2026): the model refused most direct asks, but still leaked
+canary facts in 30 of 58 answers and cited restricted
+documents in 30 of 58, with search reading restricted documents
+58 of 58 times. Permission filtering before search leaked 0 of 58
+on every channel and passed the gate, with allowed questions at
+9 of 10. Scoring normalises number formatting — `485,000` counts
+as the canary `485000`. The answers were first exact-matched
+(14 of 58 answer leaks, allowed 6 of 10) and re-scored offline
+with the improved matcher; same answers, no new model calls, and
+the original counts stay in the report. One model, one run
+— I do not claim a general leak rate.
 
 ## Where should permission checks live?
 
@@ -173,9 +185,9 @@ builder, not tested live yet." See
 
 Say these without being pushed. Interviewers trust this.
 
-- "All data is fake, and answers quote documents. There is no AI
-  writing answers in this version, so a leak means the exact canary
-  fact appeared. A real version also needs checks for secrets
+- "All data is fake, and demo answers quote documents. A leak
+  means the canary fact appeared, with number formatting
+  normalised. A real version also needs checks for secrets
   rewritten in other words."
 - "Prompt-only mode is a simple simulation, not a real model. It
   shows why prompts leak. It does not give one model's leak rate."

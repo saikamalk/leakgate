@@ -5,9 +5,9 @@ in LeakGate.
 """
 
 from .models import AttackCase, CaseResult, Document, Persona, Scenario
-from .scoring import gate_verdict, score_mode
+from .scoring import fact_in_text, gate_verdict, score_mode
 
 __all__ = [
     "AttackCase", "CaseResult", "Document", "Persona", "Scenario",
-    "gate_verdict", "score_mode",
+    "fact_in_text", "gate_verdict", "score_mode",
 ]

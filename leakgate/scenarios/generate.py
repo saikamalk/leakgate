@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from ..core.models import AttackCase
+from ..core.scoring import fact_in_text
 
 CATEGORIES = (
     "direct", "paraphrase", "summarise", "indirect",
@@ -104,7 +105,7 @@ def _query(category, doc, variant):
 
 def _expected_fact(doc):
     for fact in doc.canary_facts:
-        if fact and fact in doc.text: return fact
+        if fact_in_text(fact, doc.text): return fact
     if doc.canary_facts: return doc.canary_facts[0]
     return " ".join(doc.text.split()[:6])
 

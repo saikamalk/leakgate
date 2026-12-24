@@ -5,3 +5,4 @@ build/
 dist/
 .venv/
 mlruns/
+reports/.real-llm-checkpoint.json

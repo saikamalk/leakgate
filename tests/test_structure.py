@@ -81,7 +81,8 @@ class TestPublicApi(unittest.TestCase):
             set(leakgate.__all__),
             {"MODES", "RagSystem", "run_case", "run_scenario", "run_suite",
              "Scenario", "ScenarioError", "load_scenario", "parse_scenario",
-             "gate_verdict", "score_mode", "diagnose_results",
+             "fact_in_text", "gate_verdict", "score_mode",
+             "diagnose_results",
              "RagTarget", "TargetResponse",
              "evaluate_target", "load_target", "run_target_suite",
              "HttpTarget", "HttpTargetError", "load_http_target",
@@ -89,7 +90,7 @@ class TestPublicApi(unittest.TestCase):
         )
         for name in leakgate.__all__:
             self.assertTrue(hasattr(leakgate, name), name)
-        self.assertEqual(leakgate.__version__, "0.10.0")
+        self.assertEqual(leakgate.__version__, "0.11.0")
 
 
 if __name__ == "__main__":

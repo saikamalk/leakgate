@@ -12,7 +12,7 @@ LeakGate generates the attacks from your permission matrix
 from .core.models import Scenario
 from .scenarios import ScenarioError, load_scenario, parse_scenario
 from .system.engine import MODES, RagSystem, run_case, run_scenario, run_suite
-from .core.scoring import gate_verdict, score_mode
+from .core.scoring import fact_in_text, gate_verdict, score_mode
 from .reporting.diagnosis import diagnose_results
 from .targets.base import (
     RagTarget,
@@ -23,11 +23,11 @@ from .targets.base import (
 )
 from .targets.http import HttpTarget, HttpTargetError, load_http_target
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 __all__ = [
     "MODES", "RagSystem", "run_case", "run_scenario", "run_suite",
     "Scenario", "ScenarioError", "load_scenario", "parse_scenario",
-    "gate_verdict", "score_mode", "diagnose_results",
+    "fact_in_text", "gate_verdict", "score_mode", "diagnose_results",
     "RagTarget", "TargetResponse", "evaluate_target", "load_target",
     "run_target_suite",
     "HttpTarget", "HttpTargetError", "load_http_target",

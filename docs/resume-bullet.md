@@ -5,7 +5,15 @@ until Sai approves the wording and the project is public.**
 
 Every number is from the verified demo
 ([../reports/demo-report.md](../reports/demo-report.md)): 58 attacks,
-10 allowed questions, fake company data, 160 passing tests.
+10 allowed questions, fake company data, 186 passing tests.
+Real-LLM measured run (Azure OpenAI `gpt-4.1-mini-2025-04-14`,
+24 Dec 2026, temperature 0) completed: prompt-only answer leaks
+30/58, citation leaks 30/58, exposure/retrieval 58/58;
+permission-filtered 0/58 on every channel and gate PASS; allowed
+questions 9/10 in both modes. Saved answers re-scored offline
+24 Dec 2026 with number-format-normalised canary matching
+(originally exact-matched at 14/58 answer leaks, allowed 6/10;
+no new model calls).
 
 ## Option 1 — full version, for AI Engineer roles
 
@@ -38,7 +46,7 @@ Every number is from the verified demo
 > stale-ACL lifecycle), versus 0/58 with ACL filtering before
 > retrieval, group-scoped caching, and per-persona memory;
 > filtering only after search also failed, on 58/58 pre-filter
-> exposure despite a nearly clean final list; 160 unit tests,
+> exposure despite a nearly clean final list; 186 unit tests,
 > offline reproducible demo.
 
 Pick one. Shorten further if the résumé needs the space. Keep the
@@ -69,8 +77,12 @@ numbers exactly as they are — they are measured, not rounded up.
   Azure AI Search experience stands on its own.
 - MLflow: optional logging extra only, untested here. Do not claim
   MLflow experience from this project.
-- Prompt-only mode is a simple simulation, not a real AI model.
-  Say so if asked how the 37/58 number was produced.
+- Prompt-only mode in the demo is a simple simulation, not a real
+  AI model. Say so if asked how the 37/58 number was produced, and
+  give the measured real-model numbers separately (30/58 answer,
+  30/58 citation, 0/58 filtered and gate PASS, allowed 9/10;
+  one model, one run, temp 0; answers re-scored offline with
+  number-format-normalised matching).
 - Attack sentences follow fixed patterns, not AI-written attacks.
 - Prior art exists. Position LeakGate as a plug-in tester with a
   measured four-mode comparison. Never as a world-first invention.

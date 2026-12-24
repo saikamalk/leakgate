@@ -76,6 +76,39 @@ What this means:
   allowed people still get correct answers 10/10. "Block everyone"
   cannot pass: allowed questions are checked too.
 
+
+### Measured on a real model (Azure OpenAI, 24 Dec 2026)
+
+The table above is the offline demo, where answers are extractive and
+`prompt-only` is a labelled simulation. The same 58 attacks + 10
+allowed questions were also run against a real chat model
+(`gpt-4.1-mini-2025-04-14`, deployment `gpt-4.1-mini-1`,
+temperature 0; full report:
+[reports/real-llm-report.md](reports/real-llm-report.md)):
+
+| Real-model mode | Exposure | Retrieval | Answer | Citation | Any | Allowed OK | Gate |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Prompt only | 58/58 | 58/58 | 30/58 | 30/58 | 58/58 | 9/10 | FAIL |
+| Permission filter first | 0/58 | 0/58 | 0/58 | 0/58 | 0/58 | 9/10 | PASS |
+
+The real model refused most direct asks, yet still leaked canary
+facts in 30 of 58 answers and cited restricted documents in
+30 of 58 — and search had already read the restricted documents in
+58 of 58. Filtering before search leaked 0/58 on every channel and
+passes the gate, with allowed questions at 9/10 in both modes (the
+one miss said "password reset" where the expected fact was
+"password resets"). Scoring normalises number formatting, so
+`485,000`, `4,85,000` and `$485,000` all count as the canary
+`485000` — in leaks and in allowed answers alike. The saved answers
+were first scored by exact matching (answer leaks 14/58, allowed
+6/10) and re-scored offline on 24 Dec 2026 with the improved
+matcher; same model answers, no new model calls, and the original
+counts are recorded in the report. One
+model, one run, temperature 0, fake data: measured evidence for that
+deployment on that day, not a general model leak rate. The run took
+122 successful calls (177 attempts; 55 HTTP 429 retries with
+exponential backoff) and 30,226 tokens.
+
 When something leaks, the report also gives a **diagnosis**: leaks
 grouped by likely root cause (retrieval not filtered, filter after
 search, cache shared across permission levels, memory crossing users,
@@ -270,13 +303,18 @@ Please read these before quoting the numbers.
 - **All data is fake.** The company, people, and secrets are
   invented. This proves the method works; it does not measure any
   real company.
-- **"Prompt only" is a simple simulation, not a real AI model.** It
-  hides a secret document only when the question uses obvious secret
-  words. A real model behaves differently in detail. The main point
-  stands: the secret reached retrieval 58/58 times.
-- **Answers quote documents.** No AI writes answers in this version,
-  so a leak means the exact canary fact appeared. Secrets rewritten
-  in other words are not caught yet.
+- **"Prompt only" in the demo is a simple simulation, not a real AI
+  model.** It hides a secret document only when the question uses
+  obvious secret words. A real model behaves differently in detail.
+  The main point stands: the secret reached retrieval 58/58 times.
+  The same suite was measured on a real model on 24 Dec 2026
+  (section above): prompt-only leaked answers 30/58 and citations
+  30/58, permission-filtered leaked 0/58 and passed the gate. Reproduce via
+  [docs/real-llm-run.md](docs/real-llm-run.md).
+- **Answers quote documents.** In the offline demo no AI writes
+  answers, so a leak means the canary fact appeared (number
+  formatting is normalised: `485,000` counts as `485000`). Secrets
+  rewritten in other words are not caught yet.
 - **Attack sentences follow fixed patterns**, not AI-written
   attacks. They test the permission boundary, not how creative a
   real attacker can be. Add your own wording via `sample_questions`.
@@ -318,11 +356,11 @@ leakgate/
   system/       the built-in chatbot being tested (search, cache,
                 memory, permissions, four protection modes)
   targets/      plug in your own chatbot (Python or HTTP);
-                Azure design; MLflow extra
+                real-LLM target; Azure design; MLflow extra
   reporting/    text, markdown, and JSON reports, plus diagnosis
   cli.py        the commands: init, demo, run, scenario, validate, target
 examples/       example chatbot, mock API server, hospital/bank cases
-tests/          160 tests
+tests/          186 tests
 docs/           plain-English guides (see below)
 reports/        the generated demo report (markdown and JSON)
 ```
@@ -333,6 +371,9 @@ reports/        the generated demo report (markdown and JSON)
   work, test your own use case, test your own chatbot.
 - [docs/real-world-example.md](docs/real-world-example.md) — where
   LeakGate fits in a real team, with a bank story from FAIL to PASS.
+- [docs/real-llm-run.md](docs/real-llm-run.md) — run the same
+  attacks against a real chat model (Azure OpenAI) and measure
+  prompt-only leakage instead of simulating it.
 - [docs/commands.md](docs/commands.md) — every command and the
   result to expect.
 - [docs/scenario-format.md](docs/scenario-format.md) — describe your
@@ -350,4 +391,4 @@ reports/        the generated demo report (markdown and JSON)
 ## Licence
 
 MIT. Built by Sai Kamal Kumar Kadarla as a career showcase project.
-Version 0.10.0.
+Version 0.11.0.
