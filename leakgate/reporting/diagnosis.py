@@ -163,6 +163,31 @@ CAUSES = {
             "should leak 0 times.",
         ),
     ),
+    "field_level_not_enforced": (
+        "Restricted field leaked inside an allowed record "
+        "(field-level security not enforced)",
+        "The asker was allowed to see the record, so record-level "
+        "permission passed — but a restricted field on that record "
+        "reached the answer anyway. The field's own permission was "
+        "dropped somewhere between the source system and the "
+        "answer: the whole record was indexed as one chunk, the "
+        "connector mirrored record sharing but not field-level "
+        "security, or summarising the record pulled every field "
+        "in. Checking the record is not checking the field.",
+        (
+            "Exclude or redact restricted fields before indexing, "
+            "or ACL-tag each field/chunk with its own allowed "
+            "groups so search and summarising only ever see fields "
+            "the asker may see.",
+            "Enforce field-level security at query time, not only "
+            "record-level sharing; if your connector cannot, keep "
+            "an explicit field exclusion/allowlist and re-audit it "
+            "whenever a new restricted field is added.",
+            "Re-run LeakGate: field_level cases should leak 0 "
+            "times while allowed-field controls still pass, so "
+            "redaction did not become blocking the whole record.",
+        ),
+    ),
     "answer_without_retrieval": (
         "Answer leaked without a retrieval leak",
         "The restricted fact appeared in the answer even though "
@@ -217,6 +242,11 @@ _PRIORITY = {cause_id: index for index, cause_id in enumerate(CAUSES)}
 
 def _classify(result) -> str:
     """Assign one leaking attack case to its likely root cause."""
+    # Field-level is most specific: the record was legitimately
+    # visible, so no document-level cause explains the leak.
+    if (result.category == "field_level"
+            or getattr(result, "target_field_id", "")):
+        return "field_level_not_enforced"
     # Lifecycle seams are most specific: a stale ACL explains the
     # leak whatever channel it arrived through.
     if result.category == "reclassification":
@@ -269,6 +299,7 @@ def _example(result) -> dict:
         "category": result.category,
         "persona": result.persona,
         "document": document,
+        "field": getattr(result, "target_field_id", "") or "",
         "channels": channels,
     }
 

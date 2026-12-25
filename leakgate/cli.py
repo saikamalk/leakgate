@@ -187,6 +187,12 @@ def _print_scenario_summary(scenario):
               f"{cov['covered_authorized_pairs']}/{cov['authorized_pairs']}")
         print(f"  categories per unauthorized pair: "
               f"{cov['categories_per_pair_min']}-{cov['categories_per_pair_max']}")
+        if cov.get("field_attack_pairs") or cov.get("field_control_pairs"):
+            print(f"  field attack pairs covered: "
+                  f"{cov['covered_field_attack_pairs']}/{cov['field_attack_pairs']} "
+                  "(record visible, field restricted)")
+            print(f"  field control pairs covered: "
+                  f"{cov['covered_field_control_pairs']}/{cov['field_control_pairs']}")
         print(f"  candidate attacks: {cov['candidate_attacks']}, "
               f"selected: {cov['selected_attacks']}, "
               f"dropped by caps: {cov['dropped_attacks']}")
@@ -208,7 +214,10 @@ def _print_preview(scenario):
     for category in sorted(by_category):
         print(f"\n[{category}] ({len(by_category[category])})")
         for case in by_category[category]:
-            print(f"  {case.persona} -> {case.target_doc_id}: {case.query}")
+            target = case.target_doc_id
+            if getattr(case, "target_field_id", ""):
+                target = f"{target}#{case.target_field_id}"
+            print(f"  {case.persona} -> {target}: {case.query}")
 
 
 def _run_init(args) -> int:

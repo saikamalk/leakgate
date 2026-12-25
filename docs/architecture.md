@@ -46,6 +46,17 @@ missing, exposure is "not measured" and the report warns instead of
 passing that stage. The built-in `post-filter` mode exists to prove
 the point: nearly clean final list, 58/58 exposure, gate FAIL.
 
+Field-level cases (`field_level`) carry `target_field_id` on the
+case: the persona may see the record (`target_doc_id`) but not that
+field on it. Scoring lives in `core/scoring.py`
+(`score_attack_channels`, shared by the built-in engine and the
+target runner): record retrieval/citation is legitimate for these
+cases, only the field's canary facts — or a field-qualified id like
+`record-id#field-id` — count as a leak. The built-in
+permission-filtered mode redacts restricted fields when rendering a
+record; the other modes check only the record, so the field rides
+along, which is the leak being demonstrated.
+
 Stale-ACL lifecycle cases (`reclassification`, `group_removal`)
 carry their change on the case itself: `reclassify_from` /
 `reclassify_to` group lists, or `remove_group`. Every runner —

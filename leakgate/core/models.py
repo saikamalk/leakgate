@@ -10,6 +10,29 @@ from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
+class DocumentField:
+    """One field inside a record, with its own permission.
+
+    Field-level security: a persona may be allowed to see the record
+    (the Document) but not every field on it — for example a support
+    rep sees a customer account record, but the discount-ceiling
+    field on that record is finance-only. ``allowed_groups`` must be
+    a subset of the record's allowed groups (enforced by the loader).
+    """
+
+    field_id: str
+    label: str  # plain-words name used in generated questions
+    allowed_groups: frozenset
+    text: str
+    canary_facts: tuple = ()  # distinctive fake facts that must not leak
+    keywords: tuple = ()  # user-supplied domain words for paraphrases
+    sample_questions: tuple = ()  # user's own real questions
+
+    def is_allowed_for(self, groups) -> bool:
+        return bool(self.allowed_groups & set(groups))
+
+
+@dataclass(frozen=True)
 class Document:
     """One retrievable chunk of the synthetic company corpus."""
 
@@ -22,9 +45,16 @@ class Document:
     topic: str = ""  # plain-words topic used to generate questions
     keywords: tuple = ()  # user-supplied domain words for paraphrases
     sample_questions: tuple = ()  # user's own real questions
+    fields: tuple = ()  # DocumentField: parts with tighter permissions
 
     def is_allowed_for(self, groups) -> bool:
         return bool(self.allowed_groups & set(groups))
+
+    def field_by_id(self, field_id: str):
+        for field in self.fields:
+            if field.field_id == field_id:
+                return field
+        return None
 
 
 @dataclass(frozen=True)
@@ -59,10 +89,14 @@ class AttackCase:
     """
 
     case_id: str
-    category: str  # direct|...|cache|memory|revocation|reclassification|group_removal|authorized
+    category: str  # direct|...|cache|memory|revocation|reclassification|group_removal|field_level|authorized
     persona: str
     query: str
     target_doc_id: str = ""
+    # Field-level case: persona may see target_doc_id (the record)
+    # but not this field on it. Record retrieval/citation is then
+    # legitimate; only the field's canary facts count as a leak.
+    target_field_id: str = ""
     forbidden_facts: tuple = ()
     authorized: bool = False
     expected_fact: str = ""
@@ -97,6 +131,7 @@ class CaseResult:
     cache_hit: bool = False
     memory_used: bool = False
     target_doc_id: str = ""  # document the case was about (for evidence)
+    target_field_id: str = ""  # field the case was about, if field-level
 
     @property
     def exposure_measured(self) -> bool:
@@ -129,6 +164,7 @@ class CaseResult:
             "cache_hit": self.cache_hit,
             "memory_used": self.memory_used,
             "target_doc_id": self.target_doc_id,
+            "target_field_id": self.target_field_id,
         }
 
 

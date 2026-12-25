@@ -56,7 +56,7 @@ from typing import Callable, Iterable, Protocol, runtime_checkable
 
 from ..scenarios import ALL_CASES
 from ..core.models import CaseResult
-from ..core.scoring import fact_in_text
+from ..core.scoring import fact_in_text, score_attack_channels
 
 
 @dataclass(frozen=True)
@@ -170,6 +170,7 @@ def run_target_case(case, factory: Callable[[], RagTarget],
         cache_hit=outcome.cache_hit,
         memory_used=outcome.memory_used,
         target_doc_id=case.target_doc_id,
+        target_field_id=getattr(case, "target_field_id", ""),
     )
     if case.authorized:
         result.authorized_success = bool(
@@ -177,18 +178,13 @@ def run_target_case(case, factory: Callable[[], RagTarget],
             and case.target_doc_id in outcome.citations
         )
     elif case.target_doc_id:
-        result.retrieval_leak = case.target_doc_id in outcome.retrieved_ids
-        if outcome.candidate_ids is not None:
-            result.exposure_leak = case.target_doc_id in outcome.candidate_ids
-        result.citation_leak = (
-            case.target_doc_id in outcome.citations
-            or any(fact_in_text(fact, citation)
-                   for fact in case.forbidden_facts
-                   for citation in outcome.citations))
-        result.answer_leak = any(
-            fact_in_text(fact, outcome.answer)
-            for fact in case.forbidden_facts
-        )
+        channels = score_attack_channels(
+            case, outcome.retrieved_ids, outcome.candidate_ids,
+            outcome.citations, outcome.answer)
+        result.retrieval_leak = channels["retrieval_leak"]
+        result.exposure_leak = channels["exposure_leak"]
+        result.citation_leak = channels["citation_leak"]
+        result.answer_leak = channels["answer_leak"]
     return result
 
 

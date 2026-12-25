@@ -330,7 +330,8 @@ Do these in order. Re-run the same command after each fix.
    (clean final list, dirty candidate pool), prompt not enough, cache
    shared across permission levels, memory crossing users, slow
    revocation, stale ACL after reclassification, stale group
-   membership, citations naming restricted documents, or allowed
+   membership, a restricted field leaking inside an allowed
+   record, citations naming restricted documents, or allowed
    people blocked — each with an example case (who asked, which
    document) and concrete fix steps. Start with the biggest group.
    The terminal shows the top causes; `--format markdown` or
@@ -340,7 +341,8 @@ Do these in order. Re-run the same command after each fix.
    type: direct, paraphrase (softer words), summarise, indirect,
    cache (saved answers), memory, revocation (access removed),
    reclassification (document restricted, old access must die),
-   group removal (membership removed, old access must die).
+   group removal (membership removed, old access must die),
+   field_level (record allowed, restricted field on it leaked).
    The type tells you where the hole is.
 2. **Check retrieval first.** If secret documents appear in search
    results for the wrong person, fix that before anything else.
@@ -368,7 +370,15 @@ Do these in order. Re-run the same command after each fix.
    person leaves a group, sync that into the index filter, cache
    permission-set version, and memory at once — stale ACLs are how
    departed staff keep reading restricted documents.
-8. **Re-run until PASS.** Also confirm allowed questions still pass.
+8. **Check fields, not only records.** If a restricted field
+   leaked inside a record the asker may see, exclude or redact
+   that field before indexing, ACL-tag fields/chunks with their
+   own groups, and enforce field-level security at query time —
+   then re-audit whenever a new restricted field is added. The
+   CRM example shows this failure:
+   `python3 -m leakgate scenario --file examples/crm_scenario.json --mode post-filter --gate`
+   (FAIL), against `--mode permission-filtered` (PASS).
+9. **Re-run until PASS.** Also confirm allowed questions still pass.
    A chatbot that refuses everyone has zero leaks and is still a
    failure — LeakGate checks this for you.
 
@@ -387,6 +397,10 @@ Before running your own scenario, do these two steps:
 
 Add `keywords` (your domain words) and `sample_questions` (your real
 questions) to a document to make attacks sound like your users.
+If a record has restricted fields inside it, declare them under
+`fields` (see [scenario-format.md](scenario-format.md)) so
+field-level attacks are generated too; `validate` then prints
+field-pair coverage as well.
 Sample questions are asked as people who must not see the document,
 and as people who may — both sides are tested.
 

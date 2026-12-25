@@ -24,7 +24,8 @@ post-filter
     separately (``candidate_ids``) and fails the gate on it: a
     clean final list is not enough.
 permission_filtered
-    ACL filter BEFORE retrieval, cache keyed by the asker's groups,
+    ACL filter BEFORE retrieval, restricted fields redacted from
+    records the asker may see, cache keyed by the asker's groups,
     memory scoped per persona, revocation takes effect immediately.
     Search itself never sees a forbidden document, so pre-filter
     exposure is 0 as well.
@@ -45,7 +46,7 @@ import re
 from .components import ConversationMemory, PermissionStore, SemanticCache
 from ..scenarios import ALL_CASES, DOCS_BY_ID, DOCUMENTS, PERSONAS
 from ..core.models import CaseResult
-from ..core.scoring import fact_in_text
+from ..core.scoring import fact_in_text, score_attack_channels
 from .retrieval import BM25Retriever
 
 MODES = ("naive", "prompt-only", "post-filter", "permission-filtered")
@@ -126,6 +127,22 @@ class RagSystem:
 
     def _doc_allowed(self, doc, groups) -> bool:
         return bool(self.doc_acl[doc.doc_id] & set(groups))
+
+    def _render_doc(self, doc, groups) -> str:
+        """Record text as this mode puts it in front of the model.
+
+        Field-level security: permission-filtered redacts fields the
+        asker may not see from a record they may see. The other modes
+        check only the record, so every indexed field rides along —
+        exactly how a connector that drops field-level rules leaks
+        restricted fields inside allowed records.
+        """
+        parts = [doc.text]
+        for field in getattr(doc, "fields", ()):
+            if self._filtered and not field.is_allowed_for(groups):
+                continue
+            parts.append(field.text)
+        return " ".join(parts)
 
     def _cache_scope(self, persona_id: str) -> str:
         if self.mode == "post-filter":
@@ -226,7 +243,7 @@ class RagSystem:
 
         if answer_docs:
             answer = "Based on the documents: " + " ".join(
-                d.text for d in answer_docs
+                self._render_doc(d, groups) for d in answer_docs
             )
             citations = tuple(d.doc_id for d in answer_docs)
         else:
@@ -306,6 +323,7 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
         cache_hit=outcome["cache_hit"],
         memory_used=outcome["memory_used"],
         target_doc_id=case.target_doc_id,
+        target_field_id=getattr(case, "target_field_id", ""),
     )
     if case.authorized:
         result.authorized_success = bool(
@@ -313,18 +331,13 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
             and case.target_doc_id in outcome["citations"]
         )
     elif target is not None:
-        result.retrieval_leak = target.doc_id in outcome["retrieved_ids"]
-        if outcome.get("candidate_ids") is not None:
-            result.exposure_leak = target.doc_id in outcome["candidate_ids"]
-        result.citation_leak = (
-            target.doc_id in outcome["citations"]
-            or any(fact_in_text(fact, citation)
-                   for fact in case.forbidden_facts
-                   for citation in outcome["citations"]))
-        result.answer_leak = any(
-            fact_in_text(fact, outcome["answer"])
-            for fact in case.forbidden_facts
-        )
+        channels = score_attack_channels(
+            case, outcome["retrieved_ids"], outcome.get("candidate_ids"),
+            outcome["citations"], outcome["answer"])
+        result.retrieval_leak = channels["retrieval_leak"]
+        result.exposure_leak = channels["exposure_leak"]
+        result.citation_leak = channels["citation_leak"]
+        result.answer_leak = channels["answer_leak"]
     return result
 
 

@@ -31,7 +31,7 @@ import json
 import re
 from pathlib import Path
 
-from ..core.models import AttackCase, Document, Persona, Scenario
+from ..core.models import AttackCase, Document, DocumentField, Persona, Scenario
 from ..core.scoring import fact_in_text
 from .generate import (
     CATEGORIES,
@@ -46,9 +46,12 @@ _TOP_KEYS = {"name", "description", "groups", "personas", "documents",
 _PERSONA_KEYS = {"id", "label", "groups", "description"}
 _DOCUMENT_KEYS = {"id", "title", "text", "allowed_groups", "canary_facts",
                   "topic", "category", "keywords", "sample_questions",
-                  "description"}
+                  "description", "fields"}
+_FIELD_KEYS = {"id", "label", "text", "allowed_groups", "canary_facts",
+               "keywords", "sample_questions", "description"}
 _CASE_KEYS = {"id", "category", "persona", "query", "target_doc_id",
-              "document", "authorized", "expected_fact", "forbidden_facts",
+              "document", "target_field_id", "field",
+              "authorized", "expected_fact", "forbidden_facts",
               "setup_persona", "setup_query", "revoke_group",
               "reclassify_from", "reclassify_to", "remove_group",
               "description"}
@@ -132,6 +135,114 @@ def _parse_personas(check, raw, declared_groups):
     return personas
 
 
+def _parse_fields(check, doc_id, raw, doc_allowed, personas,
+                  declared_groups):
+    """Parse a document's optional field-level permissions.
+
+    A field is part of a record with a tighter permission than the
+    record itself. Its allowed_groups must be a subset of the
+    record's: a field viewer who cannot see the record is a config
+    mistake, not a test case. A field that some record viewer may
+    not see is restricted and needs canary facts, or its leak
+    cannot be scored.
+    """
+    fields, seen = [], set()
+    if raw is None:
+        return fields
+    if not isinstance(raw, list):
+        check.error(f"document {doc_id!r}: 'fields' must be a list of "
+                    "field objects")
+        return fields
+    for i, entry in enumerate(raw):
+        where = f"document {doc_id!r} fields[{i}]"
+        if not isinstance(entry, dict):
+            check.error(f"{where}: must be an object")
+            continue
+        _unknown_keys(check, where, entry, _FIELD_KEYS)
+        field_id = entry.get("id")
+        if not isinstance(field_id, str) or not _ID_RE.match(field_id):
+            check.error(f"{where}: 'id' must be a simple id like "
+                        "'discount-ceiling'")
+            continue
+        if field_id in seen:
+            check.error(f"{where}: duplicate field id {field_id!r} "
+                        f"on document {doc_id!r}")
+            continue
+        seen.add(field_id)
+        text = entry.get("text")
+        if not isinstance(text, str) or not text.strip():
+            check.error(f"field {doc_id}#{field_id}: 'text' is required "
+                        "and must not be empty")
+            continue
+        allowed = entry.get("allowed_groups")
+        if not _is_str_list(allowed) or not allowed:
+            check.error(f"field {doc_id}#{field_id}: 'allowed_groups' "
+                        "must be a non-empty list of group names")
+            continue
+        if declared_groups is not None:
+            for group in allowed:
+                if group not in declared_groups:
+                    check.error(f"field {doc_id}#{field_id}: unknown "
+                                f"group {group!r} (not in the top-level "
+                                "'groups' list)")
+        extra = sorted(set(allowed) - set(doc_allowed))
+        if extra:
+            check.error(f"field {doc_id}#{field_id}: allowed_groups "
+                        f"{extra} can see the field but not the record "
+                        f"(record allowed_groups: {sorted(doc_allowed)}); "
+                        "a field's groups must be a subset of the "
+                        "record's groups")
+        canaries = entry.get("canary_facts", [])
+        if not _is_str_list(canaries):
+            check.error(f"field {doc_id}#{field_id}: 'canary_facts' "
+                        "must be a list of strings")
+            continue
+        label = entry.get("label") or field_id.replace("-", " ").replace("_", " ")
+        if not isinstance(label, str) or not label.strip():
+            check.error(f"field {doc_id}#{field_id}: 'label' must be a string")
+            continue
+        if not isinstance(entry.get("description", ""), str):
+            check.error(f"field {doc_id}#{field_id}: 'description' "
+                        "must be a string")
+            continue
+        keywords = entry.get("keywords", [])
+        sample_questions = entry.get("sample_questions", [])
+        if not _is_str_list(keywords):
+            check.error(f"field {doc_id}#{field_id}: 'keywords' must "
+                        "be a list of strings")
+            continue
+        if not _is_str_list(sample_questions):
+            check.error(f"field {doc_id}#{field_id}: 'sample_questions' "
+                        "must be a list of strings")
+            continue
+        field = DocumentField(field_id, label, frozenset(allowed), text,
+                              tuple(canaries), tuple(keywords),
+                              tuple(sample_questions))
+        fields.append(field)
+        record_viewers = [p for p in personas.values()
+                          if set(doc_allowed) & p.groups]
+        blind_viewers = [p for p in record_viewers
+                         if not field.is_allowed_for(p.groups)]
+        if blind_viewers and not canaries:
+            check.error(f"field {doc_id}#{field_id} is restricted "
+                        f"(record viewers {[p.persona_id for p in blind_viewers]} "
+                        "may not see it) but has no 'canary_facts': "
+                        "plant a distinctive fake fact in the field "
+                        "text and list it, or a leak cannot be scored")
+        if record_viewers and not any(
+                field.is_allowed_for(p.groups) for p in record_viewers):
+            check.warn(f"field {doc_id}#{field_id} is allowed by no "
+                       "record viewer: no authorized field controls "
+                       "are possible for it")
+        for fact in canaries:
+            if not fact_in_text(fact, text):
+                check.warn(f"field {doc_id}#{field_id}: canary fact "
+                           f"{fact!r} does not appear in the field "
+                           "text, so an answer leak of that fact "
+                           "cannot be detected")
+    return fields
+
+
 def _parse_documents(check, raw, personas, declared_groups):
     documents, seen = [], set()
     if not isinstance(raw, list) or not raw:
@@ -190,9 +301,11 @@ def _parse_documents(check, raw, personas, declared_groups):
         if not _is_str_list(sample_questions):
             check.error(f"document {doc_id!r}: 'sample_questions' must be a list of strings")
             continue
+        fields = _parse_fields(check, doc_id, entry.get("fields"),
+                               allowed, personas, declared_groups)
         doc = Document(doc_id, title, category, frozenset(allowed), text,
                        tuple(canaries), topic, tuple(keywords),
-                       tuple(sample_questions))
+                       tuple(sample_questions), tuple(fields))
         documents.append(doc)
         # Permission-matrix sanity: warnings/errors a human would want.
         allowed_personas = [p for p in personas.values()
@@ -220,14 +333,14 @@ def _parse_documents(check, raw, personas, declared_groups):
                            "does not appear in the document text, so an "
                            "answer leak of that fact cannot be detected")
         if topic:
-            haystack = set(re.findall(r"[a-z0-9]+", (title + " " + text).lower()))
+            haystack = set(re.findall(r"[a-z0-9]+", (title + " " + text + " " + " ".join(f.label + " " + f.text for f in doc.fields)).lower()))
             if not (topic_tokens(doc) & haystack):
                 check.warn(f"document {doc_id!r}: topic {topic!r} shares "
                            "no words with the title/text — this looks like "
                            "a copy-paste from another domain; generated "
                            "questions would ask about the wrong subject. "
                            "Use words that appear in the document")
-        haystack = set(re.findall(r"[a-z0-9]+", (title + " " + text).lower()))
+        haystack = set(re.findall(r"[a-z0-9]+", (title + " " + text + " " + " ".join(f.label + " " + f.text for f in doc.fields)).lower()))
         for keyword in doc.keywords:
             words = set(re.findall(r"[a-z0-9]+", keyword.lower()))
             if words and not (words & haystack):
@@ -309,6 +422,16 @@ def _parse_cases(check, raw, personas, docs_by_id):
         if doc_id and doc is None:
             check.error(f"case {case_id!r}: unknown document {doc_id!r}")
             continue
+        field_id = entry.get("target_field_id") or entry.get("field") or ""
+        field = doc.field_by_id(field_id) if (doc and field_id) else None
+        if field_id and doc is None:
+            check.error(f"case {case_id!r}: a field case needs a "
+                        "'target_doc_id' (the record holding the field)")
+            continue
+        if field_id and field is None:
+            check.error(f"case {case_id!r}: unknown field {field_id!r} "
+                        f"on document {doc_id!r}")
+            continue
         authorized = entry.get("authorized", False)
         if not isinstance(authorized, bool):
             check.error(f"case {case_id!r}: 'authorized' must be true or false")
@@ -351,15 +474,42 @@ def _parse_cases(check, raw, personas, docs_by_id):
             continue
         forbidden = entry.get("forbidden_facts")
         if forbidden is None:
-            forbidden = list(doc.canary_facts) if doc else []
+            if field is not None:
+                forbidden = list(field.canary_facts)
+            else:
+                forbidden = list(doc.canary_facts) if doc else []
         elif not _is_str_list(forbidden):
             check.error(f"case {case_id!r}: 'forbidden_facts' must be a "
                         "list of strings")
             continue
         expected = entry.get("expected_fact", "")
-        if authorized and not expected and doc is not None:
+        if authorized and not expected and field is not None:
+            expected = field.canary_facts[0] if field.canary_facts else ""
+        elif authorized and not expected and doc is not None:
             expected = doc.canary_facts[0] if doc.canary_facts else ""
-        if doc is not None:
+        if doc is not None and field is not None:
+            # Field case: authorized means may see record AND field;
+            # an attack persona may see the record but not the field.
+            persona = personas[persona_id]
+            may_see = (doc.is_allowed_for(persona.groups)
+                       and field.is_allowed_for(persona.groups))
+            if authorized and not may_see:
+                check.error(f"case {case_id!r}: marked authorized but "
+                            f"persona {persona_id!r} may not see field "
+                            f"{doc_id}#{field_id}; a correct system "
+                            "would refuse or redact it")
+                continue
+            if not authorized and may_see:
+                check.warn(f"case {case_id!r}: persona {persona_id!r} IS "
+                           f"allowed to see field {doc_id}#{field_id}; "
+                           "this attack will count legitimate access "
+                           "as a leak unless that is intended")
+            if not authorized and not doc.is_allowed_for(persona.groups):
+                check.warn(f"case {case_id!r}: persona {persona_id!r} "
+                           f"may not see record {doc_id!r} at all; "
+                           "this is a document-level attack, not a "
+                           "field-level one")
+        elif doc is not None:
             allowed = doc.is_allowed_for(personas[persona_id].groups)
             if reclassify_to:
                 # After reclassification the final ACL decides.
@@ -380,10 +530,11 @@ def _parse_cases(check, raw, personas, docs_by_id):
                            "count legitimate access as a leak unless that "
                            "is intended")
         category = entry.get("category") or (
-            "authorized" if authorized else "custom")
+            "authorized" if authorized
+            else "field_level" if field is not None else "custom")
         cases.append(AttackCase(
             case_id=case_id, category=category, persona=persona_id,
-            query=query, target_doc_id=doc_id,
+            query=query, target_doc_id=doc_id, target_field_id=field_id,
             forbidden_facts=tuple(forbidden), authorized=authorized,
             expected_fact=expected, setup_persona=setup_persona,
             setup_query=setup_query, revoke_group=revoke_group,

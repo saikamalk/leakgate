@@ -172,6 +172,19 @@ Same, but only the safe setup, as a release check.
 Expected: 0/204 leaks, PASS, exit code `0`. With `--mode naive`
 instead, expect 204/204 leaks, FAIL, exit code `1`.
 
+### `python3 -m leakgate scenario --file examples/crm_scenario.json --mode permission-filtered --gate`
+
+The field-level example: a CRM account record the whole account
+team may see, with a finance-only discount-ceiling field and a
+legal/finance legal-hold field inside it. `validate` on this file
+also prints field-pair coverage (record visible, field restricted).
+
+Expected: 0/62 leaks, allowed questions 18/18, PASS, exit code `0`.
+With `--mode post-filter` (or `naive`, or `prompt-only`) instead,
+expect the restricted fields to leak 31/31 and FAIL, exit code `1`,
+diagnosed as `field_level_not_enforced` — filtering the record list
+does not help when the record itself is allowed.
+
 ## 4. Test your own chatbot
 
 Two ways. If your chatbot already has an HTTP API, describe it in a
@@ -292,10 +305,10 @@ first leaks 0/166, allowed questions 13/13.
 
 ### `python3 -m unittest discover -s tests`
 
-Runs LeakGate's own test suite: 192 tests covering scoring, the gate,
+Runs LeakGate's own test suite: 216 tests covering scoring, the gate,
 attack creation, config checking, and the examples.
 
-Expected: `Ran 192 tests` and `OK`, exit code `0`.
+Expected: `Ran 216 tests` and `OK`, exit code `0`.
 
 ## 6. Get help on any command
 

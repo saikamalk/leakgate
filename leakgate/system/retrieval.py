@@ -65,8 +65,15 @@ class BM25Retriever:
         self.documents = list(documents)
         self.k1 = k1
         self.b = b
+        # Field text is indexed too: a connector indexes the whole
+        # record, restricted fields included, which is how a search
+        # for a restricted field's words finds the record at all.
         self._doc_tokens = {
-            d.doc_id: tokenize(d.title + " " + d.text) for d in self.documents
+            d.doc_id: tokenize(
+                d.title + " " + d.text + " " + " ".join(
+                    f.label + " " + f.text
+                    for f in getattr(d, "fields", ())))
+            for d in self.documents
         }
         self._avg_len = (
             sum(len(t) for t in self._doc_tokens.values())

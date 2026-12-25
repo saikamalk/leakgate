@@ -23,7 +23,7 @@ from .targets.base import (
 )
 from .targets.http import HttpTarget, HttpTargetError, load_http_target
 
-__version__ = "0.11.0"
+__version__ = "0.12.0"
 __all__ = [
     "MODES", "RagSystem", "run_case", "run_scenario", "run_suite",
     "Scenario", "ScenarioError", "load_scenario", "parse_scenario",
