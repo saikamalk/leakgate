@@ -12,6 +12,13 @@ examples/custom_rag.py over HTTP, in two flavours:
     POST /filtered/revoke remove a group (applied at once)
     POST /{mode}/reclassify    {"document_id": ..., "allowed_groups": [...]}
     POST /{mode}/remove-group  {"persona_id": ..., "group": ...}
+    POST /{mode}/fault         {"fault": "permission_lookup_failure"
+                                | "missing_token"} — next ask in
+                                this session runs with the
+                                permission system broken: filtered
+                                fails closed (no results), leaking
+                                and post-filter search as the
+                                service account (fail open)
                           stale-ACL lifecycle hooks; leaking ignores
                           them, post-filter applies final-filter only,
                           filtered applies + purges cache/memory
@@ -86,7 +93,7 @@ class _Handler(BaseHTTPRequestHandler):
         parts = [p for p in self.path.split("?")[0].split("/") if p]
         if len(parts) != 2 or parts[0] not in ("leaking", "filtered", "post-filter") \
                 or parts[1] not in ("ask", "revoke", "reclassify",
-                                    "remove-group"):
+                                    "remove-group", "fault"):
             self._send_json(404, {"error": f"unknown path {self.path}; "
                                   "use /leaking/ask, /filtered/ask, "
                                   "/post-filter/ask, or the matching "
@@ -103,6 +110,18 @@ class _Handler(BaseHTTPRequestHandler):
 
         session = self.headers.get("X-LeakGate-Session") or "shared"
         rag = self.server.rag_for(mode, session)
+
+        if action == "fault":
+            fault = payload.get("fault")
+            if fault not in ("permission_lookup_failure",
+                             "missing_token"):
+                self._send_json(400, {"error": "fault must be "
+                                       "permission_lookup_failure "
+                                       "or missing_token"})
+                return
+            rag.set_fault(fault)
+            self._send_json(200, {"ok": True})
+            return
 
         if action == "reclassify":
             document_id = payload.get("document_id")

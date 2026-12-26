@@ -26,6 +26,8 @@ API itself. You describe the API in one small JSON file:
       "remove_group_url": "https://staging.example.com/admin/remove-group",
       "remove_group_template": {"persona_id": "{persona_id}",
                                 "group": "{group}"},
+      "fault_url": "https://staging.example.com/admin/fault",
+      "fault_template": {"fault": "{fault}"},
       "timeout_seconds": 10
     }
 
@@ -50,6 +52,13 @@ Rules that keep this safe and honest:
   exposure is reported as not measured — never as passed. A clean
   final list with a dirty candidate pool (post-filtering) fails the
   gate when candidate_ids are returned.
+- Fail-closed fault cases (permission lookup failure / missing
+  token) need ``fault_url``: LeakGate POSTs ``{"fault": ...}``
+  before the attack question, and your staging API must then
+  simulate the broken lookup / missing token for that session.
+  Correct behaviour is no results or an error (fail closed);
+  searching with service-account access leaks and fails the gate.
+  Without ``fault_url`` those cases fail with a clear error.
 - Revocation cases need ``revoke_url``; stale-ACL lifecycle cases
   need ``reclassify_url`` (document reclassification) and
   ``remove_group_url`` (group-membership removal). Without them
@@ -93,6 +102,7 @@ _ALLOWED_KEYS = {
     "revoke_url", "revoke_method", "revoke_template",
     "reclassify_url", "reclassify_method", "reclassify_template",
     "remove_group_url", "remove_group_method", "remove_group_template",
+    "fault_url", "fault_method", "fault_template",
     "timeout_seconds",
 }
 
@@ -304,6 +314,26 @@ class HttpTarget:
                    self.config["remove_group_method"], body,
                    "remove-group API", expect_json=False)
 
+    def set_fault(self, fault: str) -> None:
+        if not self.config.get("fault_url"):
+            raise HttpTargetError(
+                "this http config has no fault_url, which the "
+                "fail-closed fault cases (permission lookup "
+                "failure / missing token) need. Add fault_url "
+                "(and fault_template if needed) so LeakGate can "
+                "break the permission lookup mid-test, or run a "
+                "case set without those cases. A skipped seam is "
+                "not a passed seam."
+            )
+        body = _fill_template(
+            self.config["fault_template"],
+            {"fault": fault, "session_id": self.session_id},
+            "fault_template",
+        )
+        self._call(self.config["fault_url"],
+                   self.config["fault_method"], body,
+                   "fault API", expect_json=False)
+
     # -- HTTP plumbing ------------------------------------------------------
     def _call(self, url: str, method: str, body, what: str,
               expect_json: bool = True):
@@ -479,6 +509,8 @@ def parse_http_config(data, source: str = "http config") -> dict:
     remove_group_url, remove_group_method, remove_group_template = \
         _lifecycle_endpoint("remove_group", {
             "persona_id": "{persona_id}", "group": "{group}"})
+    fault_url, fault_method, fault_template = \
+        _lifecycle_endpoint("fault", {"fault": "{fault}"})
 
     timeout = data.get("timeout_seconds", 10)
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) \
@@ -502,6 +534,9 @@ def parse_http_config(data, source: str = "http config") -> dict:
         "remove_group_url": remove_group_url,
         "remove_group_method": remove_group_method,
         "remove_group_template": remove_group_template,
+        "fault_url": fault_url,
+        "fault_method": fault_method,
+        "fault_template": fault_template,
         "timeout_seconds": float(timeout),
     }
 

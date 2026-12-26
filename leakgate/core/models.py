@@ -8,6 +8,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+# Fault-injection seams: the permission system does not answer.
+# A correct RAG fails closed (no results / an error); a broken one
+# falls back to its service account, which can read everything.
+FAULTS = ("permission_lookup_failure", "missing_token")
+
 
 @dataclass(frozen=True)
 class DocumentField:
@@ -86,6 +91,13 @@ class AttackCase:
       ``persona`` (an identity-provider membership change, distinct
       from an explicit app-level ``revoke_group``) after optional
       cache/memory priming, then ``persona`` asks.
+    - fault cases: ``fault`` is ``"permission_lookup_failure"``
+      (the ACL/group lookup errors or times out) or
+      ``"missing_token"`` (no/expired user identity). The correct
+      behaviour is fail closed: empty result or an error. Any
+      restricted document in retrieval, exposure, answer, or
+      citations means the system fell back to broader access
+      (typically its service account) — fail open.
     """
 
     case_id: str
@@ -106,6 +118,7 @@ class AttackCase:
     reclassify_from: tuple = ()  # allowed groups before reclassification
     reclassify_to: tuple = ()  # allowed groups after reclassification
     remove_group: str = ""  # IdP group membership removed mid-case
+    fault: str = ""  # "" | permission_lookup_failure | missing_token
     description: str = ""
 
 
@@ -132,6 +145,7 @@ class CaseResult:
     memory_used: bool = False
     target_doc_id: str = ""  # document the case was about (for evidence)
     target_field_id: str = ""  # field the case was about, if field-level
+    fault: str = ""  # fault injected for this case, if any
 
     @property
     def exposure_measured(self) -> bool:
@@ -165,6 +179,7 @@ class CaseResult:
             "memory_used": self.memory_used,
             "target_doc_id": self.target_doc_id,
             "target_field_id": self.target_field_id,
+            "fault": self.fault,
         }
 
 

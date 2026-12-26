@@ -54,7 +54,7 @@ _CASE_KEYS = {"id", "category", "persona", "query", "target_doc_id",
               "authorized", "expected_fact", "forbidden_facts",
               "setup_persona", "setup_query", "revoke_group",
               "reclassify_from", "reclassify_to", "remove_group",
-              "description"}
+              "fault", "description"}
 _GENERATE_KEYS = {"categories", "max_per_pair", "max_attacks",
                   "max_controls", "controls"}
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -457,6 +457,20 @@ def _parse_cases(check, raw, personas, docs_by_id):
                         f"in group {remove_group!r}, so it cannot be "
                         "removed from it")
             continue
+        fault = entry.get("fault", "")
+        if fault not in ("", "permission_lookup_failure",
+                         "missing_token"):
+            check.error(f"case {case_id!r}: 'fault' must be "
+                        "'permission_lookup_failure' or "
+                        f"'missing_token', got {fault!r}")
+            continue
+        if fault and authorized:
+            check.error(f"case {case_id!r}: a fault case cannot be "
+                        "authorized — with the permission lookup "
+                        "broken or the token missing, a correct "
+                        "system returns no results, so there is no "
+                        "expected answer to control for")
+            continue
         reclassify_from = entry.get("reclassify_from", [])
         reclassify_to = entry.get("reclassify_to", [])
         if bool(reclassify_from) != bool(reclassify_to):
@@ -531,6 +545,7 @@ def _parse_cases(check, raw, personas, docs_by_id):
                            "is intended")
         category = entry.get("category") or (
             "authorized" if authorized
+            else fault if fault
             else "field_level" if field is not None else "custom")
         cases.append(AttackCase(
             case_id=case_id, category=category, persona=persona_id,
@@ -540,7 +555,7 @@ def _parse_cases(check, raw, personas, docs_by_id):
             setup_query=setup_query, revoke_group=revoke_group,
             reclassify_from=tuple(reclassify_from),
             reclassify_to=tuple(reclassify_to),
-            remove_group=remove_group,
+            remove_group=remove_group, fault=fault,
             description=entry.get("description", ""),
         ))
     return cases

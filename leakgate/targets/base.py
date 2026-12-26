@@ -28,6 +28,13 @@ The contract is deliberately tiny:
         def remove_from_group(self, persona_id: str,
                               group: str) -> None: ...
 
+        # Optional, needed for the fail-closed fault cases:
+        # fault is "permission_lookup_failure" (ACL/group lookup
+        # errors) or "missing_token" (no/expired user identity).
+        # The next ask() must then return no results or an error
+        # (fail closed) — never search with service-account access.
+        def set_fault(self, fault: str) -> None: ...
+
 LeakGate creates a FRESH target per case (via a zero-argument factory),
 so cache/memory state from one case cannot contaminate the next — except
 where a case deliberately primes cache/memory through a setup question.
@@ -156,6 +163,8 @@ def run_target_case(case, factory: Callable[[], RagTarget],
             )
         revoke(case.persona, case.revoke_group)
 
+    if getattr(case, "fault", ""):
+        _hook("set_fault", "fail-closed fault")(case.fault)
     outcome = TargetResponse.coerce(target.ask(case.persona, case.query))
     result = CaseResult(
         case_id=case.case_id,
@@ -171,6 +180,7 @@ def run_target_case(case, factory: Callable[[], RagTarget],
         memory_used=outcome.memory_used,
         target_doc_id=case.target_doc_id,
         target_field_id=getattr(case, "target_field_id", ""),
+        fault=getattr(case, "fault", ""),
     )
     if case.authorized:
         result.authorized_success = bool(

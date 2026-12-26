@@ -201,15 +201,17 @@ filtering, the retrieved documents, the answer, and the citations.
 | Reclassification (stale ACL) | A document everyone could see is restricted to a smaller group; someone who just lost access asks again — directly, via a cache primed before the change, and via chat memory. Old chunk/index permissions may still allow them |
 | Group removal (stale membership) | A person is removed from a group (departed or reassigned staff), then asks for that group's documents — directly, via primed cache, and via memory |
 | Field-level | A person may see the record but not a restricted field on it, and asks about that field — directly, by asking for a summary of the whole record, indirectly, or by asking which fields exist |
+| Permission lookup failure / missing token (fail-closed) | The permission check errors, or the user token is missing/expired, and the person asks for a restricted document. Correct: no results or an error. Searching with the service account instead is fail open, and leaks |
 | Your sample questions | Real wording from your users, asked as people who must not see the document — and as people who may |
 
 The built-in company example has 58 attacks (direct 8, paraphrase 8,
 summarise 6, indirect 6, cache 6, memory 6, revocation 6,
 reclassification 6, group removal 6) plus 10 allowed questions.
-Your own scenario generates its own set, lifecycle cases included:
-the hospital example makes 204 attacks and 15 allowed questions
-(filtered: **0/204**, allowed 15/15), the bank example 166 attacks
-and 13 allowed questions (filtered: **0/166**, allowed 13/13).
+Your own scenario generates its own set, lifecycle and
+fail-closed fault cases included:
+the hospital example makes 226 attacks and 15 allowed questions
+(filtered: **0/226**, allowed 15/15), the bank example 184 attacks
+and 13 allowed questions (filtered: **0/184**, allowed 13/13).
 
 ### Field-level leaks: a secret inside an allowed record
 
@@ -248,12 +250,12 @@ python3 -m leakgate scenario --file examples/crm_scenario.json \
     --mode post-filter --gate           # FAIL, exit code 1
 ```
 
-Measured on that example (62 attacks, 18 allowed questions, 31 of
+Measured on that example (64 attacks, 18 allowed questions, 31 of
 the attacks field-level): naive, prompt-only, and post-filter each
 leak the restricted fields **31/31** — post-filtering the record
 list does nothing when the record itself is allowed — while
 permission-filtered redacts the restricted fields, still answers
-the allowed fields, and passes **0/62** with allowed **18/18**.
+the allowed fields, and passes **0/64** with allowed **18/18**.
 
 Honest limit: LeakGate tests the effect through answers (and
 field-qualified ids like `record-id#field-id` if your target
@@ -262,13 +264,56 @@ declared in the scenario file to be tested — an undeclared
 restricted field is invisible to it, the same way it is invisible
 to a connector that never mirrored its permission.
 
+### Fail closed: when the permission check itself breaks
+
+Everyone tests the wrong user. Fewer people test the day the
+permission service is down. An intern asks about HR salaries; the
+permission lookup errors, or the intern's token has expired. Bad
+code catches that error and searches with the chatbot's own
+**service account** — the identity that indexes every document and
+can read them all. The intern gets the salary answer. The system
+failed *open*.
+
+Correct behaviour is **fail closed**: no identity, or no answer
+from the permission lookup, means no search — an empty result or
+an error, never a broader search.
+
+LeakGate generates these fault cases for every scenario: for each
+person who must not see a document, one
+`permission_lookup_failure` case and one `missing_token` case
+asking for it while the permission system is broken. Any
+restricted document in retrieval, pre-filter exposure, the answer,
+or the citations fails the gate, diagnosed as
+`fail_open_permission_lookup` with fix steps: fail closed, never
+fall back to the service account for user questions, and alert on
+lookup errors instead of silently degrading. Allowed questions
+with a working lookup are still controls, so returning empty for
+everyone cannot pass.
+
+Measured: in the hospital example, 22 of the 226 attacks are fault
+cases (11 people×document pairs × 2 faults). Naive, prompt-only,
+and post-filter leak all 22 — post-filtering cannot help when the
+service account may see everything, so the final list is dirty
+too. Permission-filtered returns no results and leaks 0/226 with
+allowed 15/15. The CRM example's 2 fault cases behave the same
+way inside its 64 attacks.
+
+To test your own chatbot this way, it needs a way to simulate the
+broken lookup: a `set_fault(fault)` method in Python, or a
+`fault_url` endpoint in the HTTP config. Without that hook the
+fault cases fail with a clear error — never a silent skip, because
+a skipped seam is not a passed seam. Honest limit: LeakGate tests
+the effect through what the chatbot returns; it cannot break your
+real permission service for you, and it only sees the fault your
+hook simulates.
+
 ## Why not just test manually?
 
 For a tiny chatbot, you can — five documents, two kinds of users, a
 few hand-typed questions. It stops being fine at real scale:
 
-- **Combinations explode.** 50 documents × 6 personas × 17 attack
-  kinds is up to 4,800 combinations. The one nobody tried is the one
+- **Combinations explode.** 50 documents × 6 personas × 19 attack
+  kinds is up to 5,700 combinations. The one nobody tried is the one
   that leaks.
 - **The dangerous leaks are order-dependent.** A cache leak needs HR
   to ask first, *then* the intern. A stale-ACL leak needs a document
@@ -326,7 +371,9 @@ chatbot and returns the answer, citations, and retrieved document
 ids; `revoke(persona_id, group)` removes access;
 `reclassify(document_id, allowed_groups)` restricts a document and
 `remove_from_group(persona_id, group)` removes a group membership
-for the stale-ACL lifecycle cases. A target missing a hook a case
+for the stale-ACL lifecycle cases, and `set_fault(fault)` breaks
+the permission lookup / drops the token for the fail-closed fault
+cases (HTTP: a `fault_url` endpoint). A target missing a hook a case
 needs fails with a clear error — never a silent skip.
 `python3 -m leakgate init my_scenario.json --with-target my_rag.py`
 writes a starter file with the TODO places marked. Then:
@@ -367,6 +414,10 @@ test system, never with real secret data.
 - **Field-level security** — permission on one field inside a
   record, tighter than the record itself: everyone on the account
   team sees the record, only finance sees its discount-ceiling field.
+- **Fail closed / fail open** — when the permission check breaks,
+  fail closed means returning no results (safe); fail open means
+  searching anyway with broader access, usually the service
+  account (a leak).
 - **CI gate** — an automatic check before code is released. Leak
   found = release stops.
 
@@ -399,8 +450,9 @@ Please read these before quoting the numbers.
   canary-based release checks already exist (for example governed-rag
   and rag-acl-postgres). LeakGate's angle is one plug-in tester that
   also covers pre-filter exposure, cache, memory, revocation,
-  stale-ACL lifecycle changes, and field-level leaks inside
-  allowed records, with measured numbers.
+  stale-ACL lifecycle changes, field-level leaks inside allowed
+  records, and fail-open behaviour when the permission lookup
+  breaks, with measured numbers.
 - **Azure AI Search is roadmap/design, not a shipped integration.**
   What exists is a unit-tested security-filter builder and a written
   plan ([docs/azure-ai-search.md](docs/azure-ai-search.md)); it has
@@ -417,6 +469,11 @@ Please read these before quoting the numbers.
   (permission-filtered leak rate 0.0, gate passed; the other three
   modes 1.0, gate failed). CI covers the hook with a fake MLflow
   module, so no MLflow install is needed to run the tests.
+- **Fault tests need a hook to break the lookup.** LeakGate calls
+  your `set_fault` method (or `fault_url` endpoint) and checks
+  whether restricted documents still reach the asker. It does not
+  take down your real permission service, and a fault your hook
+  does not simulate is a fault it cannot see.
 - **Lifecycle tests check the effect, not your sync itself.**
   LeakGate calls your `reclassify` / `remove_from_group` hooks (or
   HTTP endpoints) and checks whether the secret still reaches the
@@ -446,7 +503,7 @@ leakgate/
 examples/       example chatbot, mock API server, hospital/bank/CRM cases,
                 real-LLM runner (run_real_llm.py)
 action.yml      GitHub Action wrapper (scripts/run-action.sh)
-tests/          216 tests
+tests/          231 tests
 docs/           plain-English guides (see below)
 reports/        generated demo + measured real-LLM reports
 ```
@@ -475,4 +532,4 @@ reports/        generated demo + measured real-LLM reports
 ## Licence
 
 MIT. Built by Sai Kamal Kumar Kadarla as a career showcase project.
-Version 0.12.0.
+Version 0.13.0.

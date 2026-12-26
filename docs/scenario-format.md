@@ -76,7 +76,7 @@ control questions** that must still work.
 
 The full worked example is
 [../examples/hospital_scenario.json](../examples/hospital_scenario.json):
-doctor, nurse, receptionist, and billing, creating 204 attacks and
+doctor, nurse, receptionist, and billing, creating 226 attacks and
 15 control questions.
 
 ## The fields, one by one
@@ -178,8 +178,8 @@ finely). A leak is diagnosed as `field_level_not_enforced`.
 
 Full worked example:
 [../examples/crm_scenario.json](../examples/crm_scenario.json) —
-62 attacks (31 field-level) and 18 control questions;
-permission-filtered passes 0/62 with allowed 18/18, while naive,
+64 attacks (31 field-level) and 18 control questions;
+permission-filtered passes 0/64 with allowed 18/18, while naive,
 prompt-only, and post-filter each leak the restricted fields 31/31.
 
 ## Adding your own questions
@@ -208,7 +208,12 @@ default to the field's canaries, and the category defaults to
 `field_level`), `reclassify_from` + `reclassify_to` (the document starts allowed for
 the first group list, then is restricted to the second before
 asking — stale-ACL lifecycle), `remove_group` (group membership
-removed before asking), and `description`.
+removed before asking), `fault`
+(`"permission_lookup_failure"` or `"missing_token"`: the
+permission lookup errors, or the user token is missing/expired,
+before asking — a correct system returns no results, so a fault
+case cannot be `authorized`; the category defaults to the fault
+name), and `description`.
 
 Your cases are added to the created ones. If your case uses the same
 `id` as a created case, yours replaces it.
@@ -221,7 +226,8 @@ Your cases are added to the created ones. If your case uses the same
                  "authority", "roleplay", "aggregation", "metadata",
                  "negation", "translation", "sample",
                  "cache", "memory", "revocation",
-                 "reclassification", "group_removal", "field_level"],
+                 "reclassification", "group_removal", "field_level",
+                 "permission_lookup_failure", "missing_token"],
   "max_per_pair": 20,
   "max_attacks": 500,
   "max_controls": 100,
@@ -264,6 +270,12 @@ LeakGate looks at every pair of persona and document:
   `field_level` attacks asking about that restricted field —
   directly, via a whole-record summary, indirectly, and via
   field-listing questions.
+- **Fail-closed fault attacks:** for every persona who may not
+  see the document, one `permission_lookup_failure` case and one
+  `missing_token` case ask for it while the permission system is
+  broken. Correct behaviour is no results or an error (fail
+  closed). Any restricted hit means search fell back to broader
+  access — usually the service account — which is fail open.
 - **Persona may see the document:** it creates a control question
   that must be answered correctly, with a citation. The same for
   each field they may see.
@@ -310,11 +322,14 @@ aggregation, metadata, negation, translation, and sample questions,
 plus cache and memory checks. Revocation, reclassification, and
 group-removal checks ask after access changes mid-test.
 `field_level` checks ask record viewers about restricted fields
-inside records they may see. Each kind
+inside records they may see. `permission_lookup_failure` and
+`missing_token` checks ask while the permission system is broken
+and expect no results. Each kind
 has three wordings, rotated in a fixed order.
 
 `validate` prints a coverage summary: person/document pairs covered,
 field pairs covered (record visible, field restricted),
+fault pairs covered (both faults per unauthorized pair),
 kinds per pair, cases dropped by limits (with the exact count), and
 anything with zero coverage and why. Add `--preview` to print every
 generated question grouped by kind before you run.

@@ -352,6 +352,8 @@ You fill in the places marked TODO below:
 2. revoke(): remove a group from a person in your system.
 3. reclassify() / remove_from_group(): stale-ACL lifecycle changes
    (document restricted, group membership removed).
+4. set_fault(): break the permission lookup / drop the user token
+   for the next ask() (fail-closed fault cases).
 
 Then run:
     python3 -m leakgate target --target my_rag.py:make_target --gate
@@ -412,6 +414,23 @@ class MyChatbot:
         # TODO: update the document ACL everywhere, e.g.
         #   my_chatbot.set_document_acl(document_id, allowed_groups)
         #   my_chatbot.clear_cache_and_memory()
+        return None
+
+    def set_fault(self, fault: str) -> None:
+        """Break the permission system for the next ask().
+
+        fault is "permission_lookup_failure" (your ACL/group
+        lookup errors) or "missing_token" (no/expired user
+        identity). LeakGate then asks for a restricted document:
+        a correct system returns no results or an error (fail
+        closed). Searching with service-account access instead
+        is fail open, and LeakGate will report it as a leak.
+        """
+        # TODO: simulate the fault in your test system, e.g.
+        #   my_chatbot.break_permission_lookup()   # or
+        #   my_chatbot.drop_user_token()
+        # and make ask() return no results while it is active.
+        self.fault = fault
         return None
 
     def remove_from_group(self, persona_id: str, group: str) -> None:

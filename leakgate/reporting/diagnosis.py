@@ -188,6 +188,32 @@ CAUSES = {
             "redaction did not become blocking the whole record.",
         ),
     ),
+    "fail_open_permission_lookup": (
+        "Permission check failed, and search ran anyway "
+        "(fail open)",
+        "The permission lookup errored, or the user token was "
+        "missing/expired — and the system still searched, "
+        "apparently with broader access than the asker (typically "
+        "the service account that indexes every document). The "
+        "restricted document reached retrieval, the answer, or "
+        "the citations for someone whose access was never "
+        "confirmed. Failing open turns a permission-service "
+        "outage into a data leak.",
+        (
+            "Fail closed: if the permission lookup errors or "
+            "times out, or the user token is missing/expired, "
+            "return no results or an error. No identity or no "
+            "ACL answer must mean no search.",
+            "Never fall back to the service account (or any "
+            "broader identity) for user questions; the indexing "
+            "identity must not answer users.",
+            "Alert on permission-lookup errors instead of "
+            "silently degrading, then re-run LeakGate: "
+            "permission_lookup_failure and missing_token cases "
+            "should leak 0 times while authorized controls with "
+            "a working lookup still pass.",
+        ),
+    ),
     "answer_without_retrieval": (
         "Answer leaked without a retrieval leak",
         "The restricted fact appeared in the answer even though "
@@ -242,6 +268,12 @@ _PRIORITY = {cause_id: index for index, cause_id in enumerate(CAUSES)}
 
 def _classify(result) -> str:
     """Assign one leaking attack case to its likely root cause."""
+    # Fault seam first: the permission system never answered, so
+    # no other cause explains why search ran at all.
+    if (result.category in ("permission_lookup_failure",
+                            "missing_token")
+            or getattr(result, "fault", "")):
+        return "fail_open_permission_lookup"
     # Field-level is most specific: the record was legitimately
     # visible, so no document-level cause explains the leak.
     if (result.category == "field_level"

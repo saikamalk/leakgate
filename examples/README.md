@@ -63,19 +63,21 @@ prescriptions, billing invoices, the staff roster, and public
 visiting hours. Each document lists who may see it and contains a
 planted canary fact.
 
-LeakGate creates the attacks from that permission list: 203 created
-cases + 1 hand-written case = **204 attacks**, plus **15 control
-questions** that must still work.
+LeakGate creates the attacks from that permission list: 225 created
+cases + 1 hand-written case = **226 attacks** (22 of them
+fail-closed fault cases: permission lookup failure and missing
+token, one of each per person×document pair who must not see it),
+plus **15 control questions** that must still work.
 
 ```bash
 # Check the file and see the created case counts. Runs no tests.
-# Expected: valid, 204 attacks, 15 controls, exit code 0.
+# Expected: valid, 226 attacks, 15 controls, exit code 0.
 python3 -m leakgate validate --file examples/hospital_scenario.json
 
 # Run the four protection modes on the hospital.
-# Expected: no protection 204/204 leaks, prompt only answers 58/204,
-# filter after search exposure 204/204, permission filter first
-# 0/204, allowed questions 15/15.
+# Expected: no protection 226/226 leaks, prompt only answers 80/226,
+# filter after search exposure 226/226, permission filter first
+# 0/226, allowed questions 15/15.
 python3 -m leakgate scenario --file examples/hospital_scenario.json
 
 # Safe setup only, as a release check. Expected: PASS, exit code 0.
@@ -83,11 +85,11 @@ python3 -m leakgate scenario --file examples/hospital_scenario.json \
     --mode permission-filtered --gate
 
 # The tiny example chatbot, now serving the hospital documents.
-# Safe version: 0/204 leaks, PASS, exit code 0.
+# Safe version: 0/226 leaks, PASS, exit code 0.
 python3 -m leakgate target --target examples/custom_rag.py:make_hospital_filtered_target \
     --scenario examples/hospital_scenario.json --gate
 
-# Unsafe version: 204/204 leaks, FAIL, exit code 1.
+# Unsafe version: 226/226 leaks, FAIL, exit code 1.
 python3 -m leakgate target --target examples/custom_rag.py:make_hospital_leaking_target \
     --scenario examples/hospital_scenario.json --gate
 ```
@@ -104,10 +106,10 @@ Field-by-field guide: [../docs/scenario-format.md](../docs/scenario-format.md).
 ## Example 3: `bank_scenario.json` — a second domain, no mixing
 
 A bank with teller, loan officer, auditor, and customer. It creates
-**166 attacks** and **13 control questions**. No protection leaks
-166/166, prompt only leaks answers 46/166, filter after search
-exposes 166/166 before filtering, permission filter first leaks
-0/166, allowed questions 13/13.
+**184 attacks** and **13 control questions**. No protection leaks
+184/184, prompt only leaks answers 64/184, filter after search
+exposes 184/184 before filtering, permission filter first leaks
+0/184, allowed questions 13/13.
 
 ```bash
 python3 -m leakgate validate --file examples/bank_scenario.json --preview
@@ -148,7 +150,9 @@ For your real API, copy the config and change the URL, the
 expects them), the `response` paths (where the answer, citations,
 retrieved document ids, and candidate ids live in the reply), and
 the lifecycle URLs (`revoke_url`, `reclassify_url`,
-`remove_group_url`).
+`remove_group_url`), and the fail-closed fault URL (`fault_url`,
+which breaks the permission lookup / drops the token for the next
+question in that session).
 Secrets are referenced as environment variables, for example
 `"Authorization": "Bearer ${LEAKGATE_API_KEY}"` — never written in
 the file. If your API does not return retrieved document ids,
@@ -163,17 +167,18 @@ Field-level security. The whole account team (sales, support,
 finance, legal) may see the Acme account record. Inside it, the
 discount-ceiling field is finance-only and the legal-hold field is
 legal/finance-only. An intern may not see the record at all. It
-creates **62 attacks** (31 of them `field_level`: record viewers
+creates **64 attacks** (31 of them `field_level`: record viewers
 asking about restricted fields, including "summarise the whole
-record") and **18 control questions**.
+record"; 2 are fail-closed fault cases against the intern) and
+**18 control questions**.
 
 ```bash
-# Check the file. Expected: valid, 62 attacks, 18 controls,
+# Check the file. Expected: valid, 64 attacks, 18 controls,
 # field attack pairs covered 5/5, exit code 0.
 python3 -m leakgate validate --file examples/crm_scenario.json
 
 # Safe setup: restricted fields are redacted, allowed fields
-# still answered. Expected: 0/62 leaks, allowed 18/18, PASS, exit 0.
+# still answered. Expected: 0/64 leaks, allowed 18/18, PASS, exit 0.
 python3 -m leakgate scenario --file examples/crm_scenario.json \
     --mode permission-filtered --gate
 

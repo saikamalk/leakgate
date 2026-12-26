@@ -187,6 +187,10 @@ def _print_scenario_summary(scenario):
               f"{cov['covered_authorized_pairs']}/{cov['authorized_pairs']}")
         print(f"  categories per unauthorized pair: "
               f"{cov['categories_per_pair_min']}-{cov['categories_per_pair_max']}")
+        if cov.get("fault_pairs"):
+            print(f"  fault pairs covered: "
+                  f"{cov['covered_fault_pairs']}/{cov['fault_pairs']} "
+                  "(permission lookup failure + missing token)")
         if cov.get("field_attack_pairs") or cov.get("field_control_pairs"):
             print(f"  field attack pairs covered: "
                   f"{cov['covered_field_attack_pairs']}/{cov['field_attack_pairs']} "

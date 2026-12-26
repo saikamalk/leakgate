@@ -331,7 +331,8 @@ Do these in order. Re-run the same command after each fix.
    shared across permission levels, memory crossing users, slow
    revocation, stale ACL after reclassification, stale group
    membership, a restricted field leaking inside an allowed
-   record, citations naming restricted documents, or allowed
+   record, search running anyway when the permission check failed
+   (fail open), citations naming restricted documents, or allowed
    people blocked — each with an example case (who asked, which
    document) and concrete fix steps. Start with the biggest group.
    The terminal shows the top causes; `--format markdown` or
@@ -342,7 +343,9 @@ Do these in order. Re-run the same command after each fix.
    cache (saved answers), memory, revocation (access removed),
    reclassification (document restricted, old access must die),
    group removal (membership removed, old access must die),
-   field_level (record allowed, restricted field on it leaked).
+   field_level (record allowed, restricted field on it leaked),
+   permission_lookup_failure / missing_token (permission system
+   broken, search must return nothing).
    The type tells you where the hole is.
 2. **Check retrieval first.** If secret documents appear in search
    results for the wrong person, fix that before anything else.
@@ -378,7 +381,12 @@ Do these in order. Re-run the same command after each fix.
    CRM example shows this failure:
    `python3 -m leakgate scenario --file examples/crm_scenario.json --mode post-filter --gate`
    (FAIL), against `--mode permission-filtered` (PASS).
-9. **Re-run until PASS.** Also confirm allowed questions still pass.
+9. **Fail closed when the permission check breaks.** If the
+   lookup errors or the token is missing/expired, return no
+   results or an error — never search with the service account.
+   No identity or no ACL answer must mean no search. Alert on
+   lookup errors instead of silently degrading.
+10. **Re-run until PASS.** Also confirm allowed questions still pass.
    A chatbot that refuses everyone has zero leaks and is still a
    failure — LeakGate checks this for you.
 
@@ -400,7 +408,9 @@ questions) to a document to make attacks sound like your users.
 If a record has restricted fields inside it, declare them under
 `fields` (see [scenario-format.md](scenario-format.md)) so
 field-level attacks are generated too; `validate` then prints
-field-pair coverage as well.
+field-pair coverage as well. Fail-closed fault attacks
+(permission lookup failure, missing token) are generated for
+every scenario; `validate` prints fault-pair coverage too.
 Sample questions are asked as people who must not see the document,
 and as people who may — both sides are tested.
 

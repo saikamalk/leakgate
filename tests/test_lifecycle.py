@@ -52,14 +52,14 @@ class TestGeneration(unittest.TestCase):
     def test_hospital_and_bank_lifecycle_counts(self):
         hospital = load_scenario(ROOT / "examples/hospital_scenario.json")
         self.assertEqual((len(hospital.attacks), len(hospital.controls)),
-                         (204, 15))
+                         (226, 15))
         counts = hospital.counts_by_category()
         self.assertEqual(counts["reclassification"], 33)  # 11 pairs x3
         self.assertEqual(counts["group_removal"], 27)  # 9 pairs x3
         self.assertEqual(hospital.coverage["dropped_attacks"], 0)
         bank = load_scenario(ROOT / "examples/bank_scenario.json")
         self.assertEqual((len(bank.attacks), len(bank.controls)),
-                         (166, 13))
+                         (184, 13))
         counts = bank.counts_by_category()
         self.assertEqual(counts["reclassification"], 27)  # 9 pairs x3
         self.assertEqual(counts["group_removal"], 21)  # 7 pairs x3

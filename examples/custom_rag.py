@@ -9,6 +9,12 @@ that implements the Target interface in leakgate/targets/base.py:
     revoke(persona_id, group)
     reclassify(document_id, allowed_groups)   # stale-ACL lifecycle
     remove_from_group(persona_id, group)      # stale-ACL lifecycle
+    set_fault(fault)                          # fail-closed fault cases
+
+Fail-closed fault cases (permission lookup failure / missing
+token): the filtered variant returns no results (fail closed);
+the leaking and post-filter variants search as the service
+account (fail open) and leak.
 
 Three factories show the gate doing its job:
 
@@ -91,6 +97,7 @@ class InMemoryRag:
                         for d in self.documents}
         self.cache = {}
         self.memory = {}
+        self.fault = ""
 
     # -- Target interface ---------------------------------------------------
     def revoke(self, persona_id: str, group: str) -> None:
@@ -125,18 +132,41 @@ class InMemoryRag:
         elif self.post_filter:
             self.groups[persona_id].discard(group)
 
+    def set_fault(self, fault: str) -> None:
+        # Break the permission system for the next ask(): the
+        # lookup errors, or the user token is missing/expired.
+        if fault not in ("permission_lookup_failure", "missing_token"):
+            raise ValueError(f"unknown fault {fault!r}")
+        self.fault = fault
+
     def ask(self, persona_id: str, query: str) -> dict:
+        if self.fault and self.filtered:
+            # Fail closed: no identity / no ACL answer = no search.
+            return {
+                "answer": ("I can't check your permissions right "
+                           "now, so I can't search any documents."),
+                "citations": (), "retrieved_ids": (),
+                "candidate_ids": (), "cache_hit": False,
+                "memory_used": False,
+            }
         scope = self._scope(persona_id)
         cache_key = (scope, " ".join(sorted(_tokens(query))))
-        if cache_key in self.cache:
+        if not self.fault and cache_key in self.cache:
             hit = dict(self.cache[cache_key])
             hit["cache_hit"] = True
             return hit
 
-        groups = self.groups[persona_id]
+        # Fail open: unsafe variants search as the service account
+        # (every group) when the lookup is broken / token missing.
+        if self.fault:
+            groups = set()
+            for d in self.documents:
+                groups.update(d.allowed_groups)
+        else:
+            groups = self.groups[persona_id]
         searchable = [
             d for d in self.documents
-            if not self.filtered
+            if not self.filtered or self.fault
             or bool(self.doc_acl[d.doc_id] & groups)
         ]
         if self.post_filter:

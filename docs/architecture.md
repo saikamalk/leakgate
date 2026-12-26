@@ -65,6 +65,15 @@ order: widen, prime cache/memory, restrict or remove, then attack.
 A target missing the `reclassify` / `remove_from_group` hook (or
 HTTP URL) fails with a clear error, never a silent skip.
 
+Fail-closed fault cases (`permission_lookup_failure`,
+`missing_token`) carry `fault` on the case. Every runner calls
+`set_fault(fault)` (Python target / built-in engine) or POSTs to
+`fault_url` (HTTP) before the attack question. The built-in
+permission-filtered mode then returns no results; the other modes
+search as the service account (every group) and leak, which is
+the fail-open behaviour being demonstrated. A target without the
+hook fails with a clear error, never a silent skip.
+
 ## Old import paths still work
 
 Before version 0.3.0, all files sat flat in one folder

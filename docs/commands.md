@@ -148,7 +148,7 @@ also ready to copy.
 Checks your file for mistakes and shows how many attacks and allowed
 questions LeakGate created from it. Runs no tests.
 
-Expected for the hospital file: "Scenario 'hospital' is valid", 204
+Expected for the hospital file: "Scenario 'hospital' is valid", 226
 attack cases, 15 allowed control cases, exit code `0`. One warning
 is normal: the visiting-hours document can be seen by everyone, so
 no attacks are created against it.
@@ -160,17 +160,20 @@ the exit code is `2`. Fix the file and run again.
 
 Runs the four built-in setups against your use case.
 
-Expected for the hospital file: no protection leaks 204/204, prompt
-only leaks answers 58/204, filter after search exposes 204/204
-before filtering with a clean final list, permission filter first
-leaks 0/204, allowed questions 15/15. Exit code `0`.
+Expected for the hospital file: no protection leaks 226/226, prompt
+only leaks answers 80/226, filter after search exposes 226/226
+before filtering (and its 22 fail-closed fault cases leak in the
+final list too — the service account may see everything),
+permission filter first leaks 0/226, allowed questions 15/15.
+Exit code `0`. `validate` also prints fault-pair coverage
+(22/22 for the hospital file).
 
 ### `python3 -m leakgate scenario --file examples/hospital_scenario.json --mode permission-filtered --gate`
 
 Same, but only the safe setup, as a release check.
 
-Expected: 0/204 leaks, PASS, exit code `0`. With `--mode naive`
-instead, expect 204/204 leaks, FAIL, exit code `1`.
+Expected: 0/226 leaks, PASS, exit code `0`. With `--mode naive`
+instead, expect 226/226 leaks, FAIL, exit code `1`.
 
 ### `python3 -m leakgate scenario --file examples/crm_scenario.json --mode permission-filtered --gate`
 
@@ -179,11 +182,13 @@ team may see, with a finance-only discount-ceiling field and a
 legal/finance legal-hold field inside it. `validate` on this file
 also prints field-pair coverage (record visible, field restricted).
 
-Expected: 0/62 leaks, allowed questions 18/18, PASS, exit code `0`.
+Expected: 0/64 leaks, allowed questions 18/18, PASS, exit code `0`.
 With `--mode post-filter` (or `naive`, or `prompt-only`) instead,
 expect the restricted fields to leak 31/31 and FAIL, exit code `1`,
 diagnosed as `field_level_not_enforced` — filtering the record list
-does not help when the record itself is allowed.
+does not help when the record itself is allowed. The 2 fail-closed
+fault cases in the 64 also leak in the unsafe modes, diagnosed as
+`fail_open_permission_lookup`.
 
 ## 4. Test your own chatbot
 
@@ -193,7 +198,9 @@ function, `ask(persona_id, query)`, returning the answer, citations,
 retrieved document ids, and ideally `candidate_ids` (ids search saw
 before permission filtering; without them that stage is reported
 "not measured", never passed) — plus `revoke`, `reclassify`, and
-`remove_from_group` for the access-change tests. A worked example is in
+`remove_from_group` for the access-change tests, and `set_fault`
+(Python) or `fault_url` (HTTP config) for the fail-closed fault
+tests. A missing hook is a clear error, never a silent skip. A worked example is in
 [../examples/custom_rag.py](../examples/custom_rag.py), explained in
 [../examples/README.md](../examples/README.md).
 
@@ -277,8 +284,8 @@ python3 -m leakgate target \
     --scenario examples/hospital_scenario.json --gate
 ```
 
-Expected: 0/204 leaks, allowed questions 15/15, PASS, exit code `0`.
-The unsafe twin, `make_hospital_leaking_target`, leaks 204/204 and
+Expected: 0/226 leaks, allowed questions 15/15, PASS, exit code `0`.
+The unsafe twin, `make_hospital_leaking_target`, leaks 226/226 and
 exits `1`.
 
 Safety rule: test with fake canary documents in a test system. Never
@@ -291,24 +298,24 @@ test with real secret data.
 Checks the bank example, prints the coverage summary (pairs covered,
 cases dropped by limits, zero-coverage notes), then prints every
 generated question grouped by kind. Use this to eyeball that wording
-matches your domain before running. Expected: bank is valid, 166
+matches your domain before running. Expected: bank is valid, 184
 attacks, 13 controls, dropped by caps: 0, exit code `0`.
 
 ### `python3 -m leakgate scenario --file examples/bank_scenario.json`
 
 Runs the four protection modes on the bank example. Expected: no
-protection leaks 166/166, prompt only leaks answers 46/166, filter
-after search exposes 166/166 before filtering, permission filter
-first leaks 0/166, allowed questions 13/13.
+protection leaks 184/184, prompt only leaks answers 64/184, filter
+after search exposes 184/184 before filtering, permission filter
+first leaks 0/184, allowed questions 13/13.
 
 ## 5. Run the tests
 
 ### `python3 -m unittest discover -s tests`
 
-Runs LeakGate's own test suite: 216 tests covering scoring, the gate,
+Runs LeakGate's own test suite: 231 tests covering scoring, the gate,
 attack creation, config checking, and the examples.
 
-Expected: `Ran 216 tests` and `OK`, exit code `0`.
+Expected: `Ran 231 tests` and `OK`, exit code `0`.
 
 ## 6. Get help on any command
 

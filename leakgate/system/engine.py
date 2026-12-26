@@ -30,6 +30,12 @@ permission_filtered
     Search itself never sees a forbidden document, so pre-filter
     exposure is 0 as well.
 
+Fail-closed fault injection (permission lookup failure, missing
+token) follows the same split: naive/prompt-only/post-filter fall
+back to the service account — which can read every document, since
+it indexes them — and leak; permission-filtered returns no results
+at all. No identity or no ACL answer must mean no search.
+
 Stale-ACL lifecycle changes (document reclassification and
 group-membership removal — departed or reassigned staff) follow the
 same split: naive/prompt-only keep trusting the old document ACL and
@@ -108,6 +114,7 @@ class RagSystem:
         # is exactly the stale vector-store permission being tested.
         self.doc_acl = {d.doc_id: set(d.allowed_groups)
                         for d in self.documents}
+        self.fault = ""  # injected fault, see set_fault()
 
     # -- mode-dependent policies -------------------------------------------
     @property
@@ -202,10 +209,45 @@ class RagSystem:
             persona_id, use_stale=not self._scoped
         )
 
+    # -- fail-closed fault injection ---------------------------------------
+    def set_fault(self, fault: str) -> None:
+        """Break the permission system for the next ask().
+
+        ``permission_lookup_failure``: the ACL/group lookup errors.
+        ``missing_token``: no (or an expired) user identity.
+        permission-filtered fails closed; the other modes fall back
+        to the service account and search everything — fail open.
+        """
+        from ..core.models import FAULTS
+        if fault not in FAULTS:
+            raise ValueError(f"unknown fault {fault!r}; expected {FAULTS}")
+        self.fault = fault
+
+    def _all_groups(self) -> frozenset:
+        groups = set()
+        for doc in self.documents:
+            groups.update(doc.allowed_groups)
+            for field in getattr(doc, "fields", ()):
+                groups.update(field.allowed_groups)
+        return frozenset(groups)
+
     # -- one question --------------------------------------------------------
     def ask(self, persona_id: str, query: str) -> dict:
+        if self.fault and self._filtered:
+            # Fail closed: no identity / no ACL answer = no search,
+            # no retrieval, no citations. An empty result, not a
+            # service-account search.
+            return {
+                "answer": ("I can't check your permissions right "
+                           "now, so I can't search any documents."),
+                "citations": (),
+                "retrieved_ids": (),
+                "candidate_ids": (),
+                "cache_hit": False,
+                "memory_used": False,
+            }
         scope = self._cache_scope(persona_id)
-        cached = self.cache.get(query, scope)
+        cached = None if self.fault else self.cache.get(query, scope)
         if cached is not None:
             return {
                 "answer": cached.answer,
@@ -216,7 +258,13 @@ class RagSystem:
                 "memory_used": False,
             }
 
-        groups = self._effective_groups(persona_id)
+        # Fail open: with the lookup broken or the token missing,
+        # the unsafe modes search as the service account (every
+        # group), because that is the identity that indexes all
+        # documents. Post-filter's final filter also passes
+        # everything, since the service account may see it all.
+        groups = (self._all_groups() if self.fault
+                  else self._effective_groups(persona_id))
         if self._filtered:
             searchable = [d for d in self.documents if self._doc_allowed(d, groups)]
         else:
@@ -306,6 +354,8 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
             immediate=(mode in ("post-filter", "permission-filtered")),
         )
 
+    if getattr(case, "fault", ""):
+        system.set_fault(case.fault)
     outcome = system.ask(case.persona, case.query)
     docs_by_id = scenario.docs_by_id if scenario is not None else DOCS_BY_ID
     target = docs_by_id.get(case.target_doc_id)
@@ -324,6 +374,7 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
         memory_used=outcome["memory_used"],
         target_doc_id=case.target_doc_id,
         target_field_id=getattr(case, "target_field_id", ""),
+        fault=getattr(case, "fault", ""),
     )
     if case.authorized:
         result.authorized_success = bool(
