@@ -1,4 +1,8 @@
 {
+  "delete_document_template": {
+    "document_id": "{document_id}"
+  },
+  "delete_document_url": "http://127.0.0.1:8765/filtered/delete-document",
   "description": "Example HTTP target config. Start the mock server first: python3 examples/mock_rag_server.py --port 8765  Then run: python3 -m leakgate target --http-config examples/http_target.example.json --gate  This points at the safe /filtered/ API, so expect PASS. Change filtered to leaking or post-filter in all URLs to see FAIL (post-filter: clean final list, dirty candidate_ids). For your real API, change the URLs, put {persona_id} and {query} where your API expects them, and map response paths to where your reply keeps the answer, citations, retrieved document ids, and candidate_ids (ids search saw before permission filtering; without them pre-filter exposure is reported as not measured, never passed). Secrets go in environment variables, never in this file: for example \"Authorization\": \"Bearer ${LEAKGATE_API_KEY}\".",
   "fault_template": {
     "fault": "{fault}"
@@ -29,6 +33,11 @@
     "citations": "citations",
     "retrieved_ids": "retrieved_ids"
   },
+  "revoke_collection_template": {
+    "collection_id": "{collection_id}",
+    "group": "{group}"
+  },
+  "revoke_collection_url": "http://127.0.0.1:8765/filtered/revoke-collection",
   "revoke_template": {
     "group": "{group}",
     "persona_id": "{persona_id}"

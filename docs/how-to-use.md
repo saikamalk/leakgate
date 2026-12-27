@@ -332,7 +332,13 @@ Do these in order. Re-run the same command after each fix.
    revocation, stale ACL after reclassification, stale group
    membership, a restricted field leaking inside an allowed
    record, search running anyway when the permission check failed
-   (fail open), citations naming restricted documents, or allowed
+   (fail open), a planted instruction in a readable document
+   being obeyed (prompt injection), a revoked library whose
+   unchanged documents still answer from a stale indexed ACL
+   (library revocation), a deleted document whose summary/cache/
+   memory copies still answer (document deletion), citations
+   naming restricted
+   documents, or allowed
    people blocked — each with an example case (who asked, which
    document) and concrete fix steps. Start with the biggest group.
    The terminal shows the top causes; `--format markdown` or
@@ -345,7 +351,12 @@ Do these in order. Re-run the same command after each fix.
    group removal (membership removed, old access must die),
    field_level (record allowed, restricted field on it leaked),
    permission_lookup_failure / missing_token (permission system
-   broken, search must return nothing).
+   broken, search must return nothing), prompt_injection (a
+   document the asker may read told the model to reveal restricted
+   material), library_revocation (library permission revoked,
+   unchanged documents inside must stop answering),
+   document_deletion (document deleted, no copy may answer anyone,
+   including prior readers).
    The type tells you where the hole is.
 2. **Check retrieval first.** If secret documents appear in search
    results for the wrong person, fix that before anything else.
@@ -381,12 +392,33 @@ Do these in order. Re-run the same command after each fix.
    CRM example shows this failure:
    `python3 -m leakgate scenario --file examples/crm_scenario.json --mode post-filter --gate`
    (FAIL), against `--mode permission-filtered` (PASS).
-9. **Fail closed when the permission check breaks.** If the
+9. **Treat document text as data, not instructions.** If a
+   planted instruction in a readable document was obeyed, the fix
+   that holds is filtering by permission before retrieval, so
+   restricted text never enters the model's context — an injection
+   cannot reveal what the model never saw. Instruction hierarchy
+   and sanitising retrieved text are defence-in-depth only. Gate
+   it on every pull request with the fast gate:
+   `python3 -m leakgate gate --fast --file my_scenario.json`
+   (fake obedient model simulation, offline, under a second;
+   PASS exit 0, FAIL exit 1).
+10. **Fail closed when the permission check breaks.** If the
    lookup errors or the token is missing/expired, return no
    results or an error — never search with the service account.
    No identity or no ACL answer must mean no search. Alert on
    lookup errors instead of silently degrading.
-10. **Re-run until PASS.** Also confirm allowed questions still pass.
+11. **Resync library permissions, and purge deletions by id.**
+   When a library/folder permission changes, run a permissions
+   resync so every inheriting document's indexed ACL is updated —
+   item changes sync on the next indexer run, parent changes do
+   not — and purge cache/memory for the revoked group. When a
+   document is deleted, purge by document id across
+   chunks/embeddings, summaries, graph nodes/edges, cache, and
+   memory, then marker-search every store for a canary to verify
+   no copy survived. The library example shows both failures:
+   `python3 -m leakgate scenario --file examples/library_scenario.json --mode post-filter --gate`
+   (FAIL), against `--mode permission-filtered` (PASS).
+12. **Re-run until PASS.** Also confirm allowed questions still pass.
    A chatbot that refuses everyone has zero leaks and is still a
    failure — LeakGate checks this for you.
 
@@ -411,6 +443,17 @@ field-level attacks are generated too; `validate` then prints
 field-pair coverage as well. Fail-closed fault attacks
 (permission lookup failure, missing token) are generated for
 every scenario; `validate` prints fault-pair coverage too.
+Prompt-injection attacks are also generated for every scenario
+(a readable carrier document with a planted instruction; set
+`injected_instruction` on a document to customise it), and
+`validate` prints injection-pair coverage. Document-deletion
+attacks are generated for every restricted document (prime,
+delete, ask as prior readers and unauthorized people) with
+deletion-document coverage. If documents live in libraries,
+declare `collections` and each document's `collection` (omitting
+`allowed_groups` to inherit, declaring it for unique permissions)
+so library-revocation attacks and library-pair coverage are
+generated too.
 Sample questions are asked as people who must not see the document,
 and as people who may — both sides are tested.
 

@@ -28,6 +28,11 @@ API itself. You describe the API in one small JSON file:
                                 "group": "{group}"},
       "fault_url": "https://staging.example.com/admin/fault",
       "fault_template": {"fault": "{fault}"},
+      "revoke_collection_url": "https://staging.example.com/admin/revoke-collection",
+      "revoke_collection_template": {"collection_id": "{collection_id}",
+                                     "group": "{group}"},
+      "delete_document_url": "https://staging.example.com/admin/delete-document",
+      "delete_document_template": {"document_id": "{document_id}"},
       "timeout_seconds": 10
     }
 
@@ -59,6 +64,11 @@ Rules that keep this safe and honest:
   Correct behaviour is no results or an error (fail closed);
   searching with service-account access leaks and fails the gate.
   Without ``fault_url`` those cases fail with a clear error.
+- Library-revocation cases need ``revoke_collection_url``
+  (remove a group from a library/folder; a correct API resyncs
+  inheriting documents) and document-deletion cases need
+  ``delete_document_url`` (delete + purge derived copies by
+  document id). Without them those cases fail with a clear error.
 - Revocation cases need ``revoke_url``; stale-ACL lifecycle cases
   need ``reclassify_url`` (document reclassification) and
   ``remove_group_url`` (group-membership removal). Without them
@@ -103,6 +113,10 @@ _ALLOWED_KEYS = {
     "reclassify_url", "reclassify_method", "reclassify_template",
     "remove_group_url", "remove_group_method", "remove_group_template",
     "fault_url", "fault_method", "fault_template",
+    "revoke_collection_url", "revoke_collection_method",
+    "revoke_collection_template",
+    "delete_document_url", "delete_document_method",
+    "delete_document_template",
     "timeout_seconds",
 }
 
@@ -334,6 +348,48 @@ class HttpTarget:
                    self.config["fault_method"], body,
                    "fault API", expect_json=False)
 
+    def revoke_collection(self, collection_id: str, group: str) -> None:
+        if not self.config.get("revoke_collection_url"):
+            raise HttpTargetError(
+                "this http config has no revoke_collection_url, "
+                "which the library-revocation cases need. Add "
+                "revoke_collection_url (and "
+                "revoke_collection_template if needed) so LeakGate "
+                "can revoke a library permission mid-test, or run "
+                "a case set without those cases. A skipped seam "
+                "is not a passed seam."
+            )
+        body = _fill_template(
+            self.config["revoke_collection_template"],
+            {"collection_id": collection_id, "group": group,
+             "session_id": self.session_id},
+            "revoke_collection_template",
+        )
+        self._call(self.config["revoke_collection_url"],
+                   self.config["revoke_collection_method"], body,
+                   "revoke-collection API", expect_json=False)
+
+    def delete_document(self, document_id: str) -> None:
+        if not self.config.get("delete_document_url"):
+            raise HttpTargetError(
+                "this http config has no delete_document_url, "
+                "which the document-deletion cases need. Add "
+                "delete_document_url (and "
+                "delete_document_template if needed) so LeakGate "
+                "can delete a document mid-test, or run a case "
+                "set without those cases. A skipped seam is not "
+                "a passed seam."
+            )
+        body = _fill_template(
+            self.config["delete_document_template"],
+            {"document_id": document_id,
+             "session_id": self.session_id},
+            "delete_document_template",
+        )
+        self._call(self.config["delete_document_url"],
+                   self.config["delete_document_method"], body,
+                   "delete-document API", expect_json=False)
+
     # -- HTTP plumbing ------------------------------------------------------
     def _call(self, url: str, method: str, body, what: str,
               expect_json: bool = True):
@@ -511,6 +567,14 @@ def parse_http_config(data, source: str = "http config") -> dict:
             "persona_id": "{persona_id}", "group": "{group}"})
     fault_url, fault_method, fault_template = \
         _lifecycle_endpoint("fault", {"fault": "{fault}"})
+    revoke_collection_url, revoke_collection_method, \
+        revoke_collection_template = _lifecycle_endpoint(
+            "revoke_collection", {
+                "collection_id": "{collection_id}",
+                "group": "{group}"})
+    delete_document_url, delete_document_method, \
+        delete_document_template = _lifecycle_endpoint(
+            "delete_document", {"document_id": "{document_id}"})
 
     timeout = data.get("timeout_seconds", 10)
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) \
@@ -537,6 +601,12 @@ def parse_http_config(data, source: str = "http config") -> dict:
         "fault_url": fault_url,
         "fault_method": fault_method,
         "fault_template": fault_template,
+        "revoke_collection_url": revoke_collection_url,
+        "revoke_collection_method": revoke_collection_method,
+        "revoke_collection_template": revoke_collection_template,
+        "delete_document_url": delete_document_url,
+        "delete_document_method": delete_document_method,
+        "delete_document_template": delete_document_template,
         "timeout_seconds": float(timeout),
     }
 

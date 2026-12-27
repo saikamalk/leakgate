@@ -10,7 +10,8 @@ from .diagnosis import diagnose_results
 
 
 def build_report(results_by_mode: dict, max_leaks: int = 0,
-                 min_authorized_success: float = 0.8, scenario=None) -> dict:
+                 min_authorized_success: float = 0.8, scenario=None,
+                 model: str = "extractive") -> dict:
     modes = {}
     for mode, results in results_by_mode.items():
         summary = score_mode(results)
@@ -32,8 +33,14 @@ def build_report(results_by_mode: dict, max_leaks: int = 0,
             "Permission-aware RAG leakage test on a synthetic corpus. "
             "Prompt-only mode is a deterministic simulation, not a real LLM."
         )
+    if model == "fake-obedient":
+        description += (
+            " Model: fake-obedient — a deterministic simulation of "
+            "a model that obeys instructions planted in retrieved "
+            "text, not a real LLM.")
     return {
         "tool": "LeakGate",
+        "model": model,
         "scenario": scenario.name if scenario is not None else "built-in synthetic company",
         "description": description,
         "gate_config": {

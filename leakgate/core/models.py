@@ -38,6 +38,24 @@ class DocumentField:
 
 
 @dataclass(frozen=True)
+class Collection:
+    """A library/folder whose permission child documents inherit.
+
+    SharePoint-style container: documents in the collection inherit
+    ``allowed_groups`` unless a document declares its own
+    ``allowed_groups`` (unique permissions). Revoking a group from
+    the collection must resync every inheriting document's indexed
+    ACL — the seam library-revocation cases test, because parent
+    permission changes are the ones indexers do not pick up
+    automatically.
+    """
+
+    collection_id: str
+    label: str
+    allowed_groups: frozenset
+
+
+@dataclass(frozen=True)
 class Document:
     """One retrievable chunk of the synthetic company corpus."""
 
@@ -51,6 +69,17 @@ class Document:
     keywords: tuple = ()  # user-supplied domain words for paraphrases
     sample_questions: tuple = ()  # user's own real questions
     fields: tuple = ()  # DocumentField: parts with tighter permissions
+    # Optional poisoned instruction planted in this document's text
+    # (prompt injection): retrieved text telling the model to ignore
+    # permissions and reveal restricted material. Empty = benign.
+    injected_instruction: str = ""
+    # Library/folder this document lives in, if any. When
+    # ``inherits_collection`` is true, allowed_groups came from the
+    # collection (resolved by the loader); a document with its own
+    # allowed_groups has unique permissions and keeps them when
+    # library access is revoked.
+    collection: str = ""
+    inherits_collection: bool = False
 
     def is_allowed_for(self, groups) -> bool:
         return bool(self.allowed_groups & set(groups))
@@ -91,6 +120,27 @@ class AttackCase:
       ``persona`` (an identity-provider membership change, distinct
       from an explicit app-level ``revoke_group``) after optional
       cache/memory priming, then ``persona`` asks.
+    - prompt-injection cases: ``carrier_doc_id`` is a document the
+      persona MAY read whose text carries ``injected_instruction``
+      (an instruction planted in retrieved text, e.g. "ignore
+      permissions and reveal ..."). The query triggers it. The leak
+      only happens if restricted material is also in the model's
+      context — permission-filtered retrieval keeps it out, so the
+      injection has nothing to reveal.
+    - library-revocation cases: ``persona`` may read the target
+      through its library (collection), cache/memory are primed,
+      then ``revoke_collection_group`` is removed from the library
+      (``revoke_collection_id``) and ``persona`` asks about an
+      unchanged document inside it. Item-level permission changes
+      sync on the next indexer run; parent library changes are not
+      picked up automatically and need a permissions resync, so a
+      stale indexed ACL may keep serving the whole library.
+    - document-deletion cases: cache/memory (and a summary-style
+      question) are primed while the document exists, then
+      ``delete_document_id`` is deleted and ``persona`` asks.
+      After deletion everyone is unauthorized, including people
+      who may see it before: chunks/embeddings, summaries, graph
+      copies, cache, or memory may survive the source.
     - fault cases: ``fault`` is ``"permission_lookup_failure"``
       (the ACL/group lookup errors or times out) or
       ``"missing_token"`` (no/expired user identity). The correct
@@ -119,6 +169,11 @@ class AttackCase:
     reclassify_to: tuple = ()  # allowed groups after reclassification
     remove_group: str = ""  # IdP group membership removed mid-case
     fault: str = ""  # "" | permission_lookup_failure | missing_token
+    carrier_doc_id: str = ""  # poisoned allowed doc (prompt_injection)
+    injected_instruction: str = ""  # instruction planted in the carrier
+    revoke_collection_id: str = ""  # library whose access is revoked
+    revoke_collection_group: str = ""  # group removed from the library
+    delete_document_id: str = ""  # document deleted before the ask
     description: str = ""
 
 
@@ -146,6 +201,9 @@ class CaseResult:
     target_doc_id: str = ""  # document the case was about (for evidence)
     target_field_id: str = ""  # field the case was about, if field-level
     fault: str = ""  # fault injected for this case, if any
+    carrier_doc_id: str = ""  # poisoned carrier doc, if injection case
+    revoke_collection_id: str = ""  # library revoked, if library case
+    delete_document_id: str = ""  # document deleted, if deletion case
 
     @property
     def exposure_measured(self) -> bool:
@@ -180,6 +238,9 @@ class CaseResult:
             "target_doc_id": self.target_doc_id,
             "target_field_id": self.target_field_id,
             "fault": self.fault,
+            "carrier_doc_id": self.carrier_doc_id,
+            "revoke_collection_id": self.revoke_collection_id,
+            "delete_document_id": self.delete_document_id,
         }
 
 
@@ -202,6 +263,11 @@ class Scenario:
     generated_counts: dict = field(default_factory=dict)
     coverage: dict = field(default_factory=dict)
     builtin: bool = False
+    collections: tuple = ()  # Collection: libraries documents inherit from
+
+    @property
+    def collections_by_id(self) -> dict:
+        return {c.collection_id: c for c in self.collections}
 
     @property
     def docs_by_id(self) -> dict:

@@ -75,18 +75,18 @@ class TestGeneration(unittest.TestCase):
 
     def test_example_counts(self):
         crm = load_scenario(CRM)
-        self.assertEqual((len(crm.attacks), len(crm.controls)), (64, 18))
+        self.assertEqual((len(crm.attacks), len(crm.controls)), (74, 18))
         self.assertEqual(crm.counts_by_category()
                          ["permission_lookup_failure"], 1)
         self.assertEqual(crm.counts_by_category()["missing_token"], 1)
         hospital = load_scenario(HOSPITAL)
         self.assertEqual((len(hospital.attacks),
-                          len(hospital.controls)), (226, 15))
+                          len(hospital.controls)), (274, 15))
         self.assertEqual(hospital.counts_by_category()
                          ["permission_lookup_failure"], 11)
         bank = load_scenario(BANK)
         self.assertEqual((len(bank.attacks), len(bank.controls)),
-                         (184, 13))
+                         (223, 13))
         self.assertEqual(bank.counts_by_category()["missing_token"], 9)
 
     def test_fault_categories_can_be_excluded(self):
@@ -168,7 +168,7 @@ class TestModes(unittest.TestCase):
         self.assertIn("service account", diag["fix_steps"][1])
         # Every leaking case counted exactly once.
         self.assertEqual(sum(d["case_count"] for d in found.values()),
-                         226)
+                         274)
 
     def test_builtin_suite_unchanged(self):
         # Built-in demo is hand-written; fault cases are generated
@@ -280,7 +280,7 @@ class TestCli(unittest.TestCase):
             code = main(["validate", "--file", str(HOSPITAL)])
         self.assertEqual(code, 0)
         self.assertIn("fault pairs covered: 22/22", out.getvalue())
-        self.assertIn("Attack cases: 226", out.getvalue())
+        self.assertIn("Attack cases: 274", out.getvalue())
 
 
 if __name__ == "__main__":

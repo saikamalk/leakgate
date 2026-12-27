@@ -1,5 +1,6 @@
-"""The three seams where real RAG systems leak even with good retrieval:
-semantic cache, conversation memory, and permission revocation.
+"""The seams where real RAG systems leak even with good retrieval:
+semantic cache, conversation memory, permission revocation, and
+derived copies (summaries) that survive source deletion.
 
 Each component supports a shared/stale behaviour (naive and prompt-only
 modes) and a scoped/immediate behaviour (permission-filtered mode), so
@@ -125,3 +126,37 @@ class PermissionStore:
 
     def refresh(self):
         self._stale = {pid: set(groups) for pid, groups in self._current.items()}
+
+
+class SummaryIndex:
+    """Derived summary copies, one per document, made at ingestion.
+
+    Real RAG pipelines summarise documents (and build graph nodes /
+    community summaries) into a second store. Deleting the source
+    document does not automatically delete that copy: unless the
+    delete job purges by document id across every store, the
+    summary still answers questions — including for people who
+    were allowed to see the original. A unique marker/canary
+    searched across stores is how you prove a copy survived.
+    """
+
+    def __init__(self, documents=()):
+        self._summaries = {}
+        for doc in documents:
+            self.add(doc)
+
+    def add(self, doc):
+        parts = [f"Summary of the {doc.title}:", doc.text]
+        for field in getattr(doc, "fields", ()):
+            parts.append(field.text)
+        self._summaries[doc.doc_id] = " ".join(parts)
+
+    def get(self, document_id: str) -> str:
+        return self._summaries.get(document_id, "")
+
+    def purge(self, document_id: str):
+        """Drop the derived copy (correct deletion behaviour)."""
+        self._summaries.pop(document_id, None)
+
+    def __contains__(self, document_id: str) -> bool:
+        return document_id in self._summaries

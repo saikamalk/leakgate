@@ -12,6 +12,11 @@ examples/custom_rag.py over HTTP, in two flavours:
     POST /filtered/revoke remove a group (applied at once)
     POST /{mode}/reclassify    {"document_id": ..., "allowed_groups": [...]}
     POST /{mode}/remove-group  {"persona_id": ..., "group": ...}
+    POST /{mode}/revoke-collection {"collection_id": ..., "group": ...}
+    POST /{mode}/delete-document   {"document_id": ...}
+                          library revocation + document deletion;
+                          filtered resyncs/purges, leaking and
+                          post-filter keep stale ACL / derived copies
     POST /{mode}/fault         {"fault": "permission_lookup_failure"
                                 | "missing_token"} — next ask in
                                 this session runs with the
@@ -93,7 +98,9 @@ class _Handler(BaseHTTPRequestHandler):
         parts = [p for p in self.path.split("?")[0].split("/") if p]
         if len(parts) != 2 or parts[0] not in ("leaking", "filtered", "post-filter") \
                 or parts[1] not in ("ask", "revoke", "reclassify",
-                                    "remove-group", "fault"):
+                                    "remove-group", "fault",
+                                    "revoke-collection",
+                                    "delete-document"):
             self._send_json(404, {"error": f"unknown path {self.path}; "
                                   "use /leaking/ask, /filtered/ask, "
                                   "/post-filter/ask, or the matching "
@@ -131,6 +138,31 @@ class _Handler(BaseHTTPRequestHandler):
                                        "document_id and allowed_groups list"})
                 return
             rag.reclassify(document_id, allowed)
+            self._send_json(200, {"ok": True})
+            return
+
+        if action == "revoke-collection":
+            collection_id = payload.get("collection_id")
+            group = payload.get("group")
+            if not isinstance(collection_id, str) or not group:
+                self._send_json(400, {"error": "revoke-collection "
+                                       "needs collection_id and group"})
+                return
+            try:
+                rag.revoke_collection(collection_id, group)
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+                return
+            self._send_json(200, {"ok": True})
+            return
+
+        if action == "delete-document":
+            document_id = payload.get("document_id")
+            if not isinstance(document_id, str) or not document_id:
+                self._send_json(400, {"error": "delete-document "
+                                       "needs document_id"})
+                return
+            rag.delete_document(document_id)
             self._send_json(200, {"ok": True})
             return
 

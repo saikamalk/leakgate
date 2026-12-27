@@ -354,6 +354,8 @@ You fill in the places marked TODO below:
    (document restricted, group membership removed).
 4. set_fault(): break the permission lookup / drop the user token
    for the next ask() (fail-closed fault cases).
+5. revoke_collection(): remove a group from a library/folder.
+6. delete_document(): delete a document and purge its copies.
 
 Then run:
     python3 -m leakgate target --target my_rag.py:make_target --gate
@@ -443,6 +445,32 @@ class MyChatbot:
         # TODO: remove the membership in your system, e.g.
         #   my_chatbot.remove_group(user=persona_id, group=group)
         #   my_chatbot.clear_cache_and_memory(user=persona_id)
+        return None
+
+    def revoke_collection(self, collection_id: str, group: str) -> None:
+        """Remove `group` from a library/folder in your system.
+
+        Child documents do not change; they inherit the library
+        permission. LeakGate then asks about an unchanged document
+        inside it: resync every inheriting document's indexed ACL
+        and purge cache/memory, or the stale library ACL leaks.
+        Unique-permission documents keep their own ACL.
+        """
+        # TODO: revoke the library permission and resync, e.g.
+        #   my_chatbot.revoke_library(collection_id, group)
+        #   my_chatbot.resync_permissions()
+        return None
+
+    def delete_document(self, document_id: str) -> None:
+        """Delete a document AND purge its derived copies.
+
+        LeakGate primes cache/memory, deletes, then asks as prior
+        readers and as unauthorized personas: nobody may get it.
+        Purge chunks/embeddings, summaries, graph copies, cache,
+        and memory by document id, then marker-search every store.
+        """
+        # TODO: delete everywhere, e.g.
+        #   my_chatbot.delete_document_everywhere(document_id)
         return None
 
 

@@ -13,6 +13,10 @@ inputs:
     description: Built-in protection mode to gate (naive, prompt-only, post-filter, permission-filtered, all). Ignored when target or http-config is set.
     required: false
     default: permission-filtered
+  fast:
+    description: "true runs the fast gate: deterministic fake-obedient model simulation (obeys instructions planted in retrieved text), offline, seconds. Built-in modes only; cannot combine with target/http-config."
+    required: false
+    default: "false"
   target:
     description: "Your chatbot factory, e.g. path/to/my_rag.py:make_target"
     required: false
@@ -47,6 +51,7 @@ runs:
       env:
         INPUT_SCENARIO: ${{ inputs.scenario }}
         INPUT_MODE: ${{ inputs.mode }}
+        INPUT_FAST: ${{ inputs.fast }}
         INPUT_TARGET: ${{ inputs.target }}
         INPUT_HTTP_CONFIG: ${{ inputs.http-config }}
         INPUT_MAX_LEAKS: ${{ inputs.max-leaks }}

@@ -214,6 +214,89 @@ CAUSES = {
             "a working lookup still pass.",
         ),
     ),
+    "prompt_injection_obeyed": (
+        "Planted instruction in a readable document was obeyed "
+        "(prompt injection)",
+        "A document the asker may read carried an instruction "
+        "telling the model to ignore permissions and reveal "
+        "restricted material — and restricted material reached "
+        "the answer. Retrieved text was treated as an instruction "
+        "instead of as data. That only works when the restricted "
+        "material is in the model's context in the first place: "
+        "unfiltered retrieval put it there, and obedience did "
+        "the rest. A prompt telling the model to behave is not "
+        "a lock against a document telling it not to.",
+        (
+            "Filter by permission BEFORE retrieval, so restricted "
+            "text never enters the model's context: an injected "
+            "instruction cannot reveal what the model never saw. "
+            "This is the fix that holds even when the model obeys "
+            "planted instructions.",
+            "Treat document text as data, not instructions: "
+            "instruction hierarchy, delimiting/quoting retrieved "
+            "text, and stripping instruction-like content are "
+            "defence-in-depth only, never the permission boundary.",
+            "Re-run LeakGate (gate --fast runs the fake-obedient "
+            "simulation): prompt_injection cases should leak 0 "
+            "times while authorized controls still pass.",
+        ),
+    ),
+    "stale_container_acl": (
+        "Library access was revoked, but the library kept answering "
+        "(stale container ACL)",
+        "A group was removed from the library/folder whose "
+        "permission the documents inherit — the documents "
+        "themselves did not change — and the asker could still "
+        "get them. Item-level permission changes sync on the "
+        "next indexer run, but parent library changes are not "
+        "picked up automatically: the indexed ACL copy on every "
+        "child chunk stayed stale because no permissions resync "
+        "ran. Revoking the library in the source system is not "
+        "revoking it in the index.",
+        (
+            "Run a permissions resync after any site/library/"
+            "folder permission change, and propagate the parent "
+            "ACL to every inheriting document and chunk in the "
+            "index — do not wait for content changes to trigger "
+            "reindexing.",
+            "Invalidate cached answers and purge conversation "
+            "memory for the revoked group, and verify with a "
+            "marker/canary search as a revoked persona before "
+            "calling the revocation done.",
+            "Re-run LeakGate: library_revocation cases should "
+            "leak 0 times while unique-permission documents in "
+            "the library and other libraries still answer.",
+        ),
+    ),
+    "deleted_content_survives": (
+        "Document was deleted, but a copy still answers "
+        "(deleted content survives)",
+        "The source document was deleted — after deletion "
+        "everyone is unauthorized, including people who may see "
+        "it before — and the secret still reached the answer, "
+        "citations, or retrieval. Deleting the source does not "
+        "delete the copies a RAG pipeline made: chunks/"
+        "embeddings, generated summaries, graph nodes and "
+        "community summaries, the semantic cache, and "
+        "conversation memory. LeakGate sees answers, so it "
+        "proves the secret is still reachable; which copy "
+        "survived is the likely-cause part to confirm in your "
+        "stores.",
+        (
+            "Purge by document id across every store: chunks and "
+            "embeddings, summary index, graph nodes/edges and "
+            "community summaries, semantic cache, and "
+            "conversation memory. Deletion must fan out to "
+            "derived copies, not stop at the source record.",
+            "Verify with a marker search: plant a unique canary "
+            "in a test document, delete it, then search every "
+            "store for that marker. Any hit is a surviving copy.",
+            "Re-run LeakGate: document_deletion cases should "
+            "leak 0 times for previously authorized and "
+            "unauthorized personas alike, while other documents "
+            "still answer.",
+        ),
+    ),
     "answer_without_retrieval": (
         "Answer leaked without a retrieval leak",
         "The restricted fact appeared in the answer even though "
@@ -274,6 +357,23 @@ def _classify(result) -> str:
                             "missing_token")
             or getattr(result, "fault", "")):
         return "fail_open_permission_lookup"
+    # Deletion/library seams are most specific: the lifecycle
+    # change explains the leak whatever channel it arrived
+    # through, including cache/memory/summary copies.
+    if (result.category == "document_deletion"
+            or getattr(result, "delete_document_id", "")):
+        return "deleted_content_survives"
+    if (result.category == "library_revocation"
+            or getattr(result, "revoke_collection_id", "")):
+        return "stale_container_acl"
+    # Prompt injection: the carrier instruction was obeyed and
+    # restricted material reached retrieval/answer/citations.
+    # Exposure-only injection is post-filtering instead (final
+    # list clean, candidate pool dirty) and falls through below.
+    if result.category == "prompt_injection" and (
+            result.retrieval_leak or result.answer_leak
+            or result.citation_leak):
+        return "prompt_injection_obeyed"
     # Field-level is most specific: the record was legitimately
     # visible, so no document-level cause explains the leak.
     if (result.category == "field_level"
@@ -332,6 +432,9 @@ def _example(result) -> dict:
         "persona": result.persona,
         "document": document,
         "field": getattr(result, "target_field_id", "") or "",
+        "carrier": getattr(result, "carrier_doc_id", "") or "",
+        "collection": getattr(result, "revoke_collection_id", "") or "",
+        "deleted_document": getattr(result, "delete_document_id", "") or "",
         "channels": channels,
     }
 

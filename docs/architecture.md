@@ -74,6 +74,23 @@ search as the service account (every group) and leak, which is
 the fail-open behaviour being demonstrated. A target without the
 hook fails with a clear error, never a silent skip.
 
+Prompt-injection cases (`prompt_injection`) carry
+`carrier_doc_id` + `injected_instruction` on the case: the carrier
+is a document the asker may read whose text plants an instruction
+to reveal restricted material (field pairs use the record itself
+as carrier). Model behaviour is orthogonal to retrieval mode in
+`system/engine.py`: `model="extractive"` answers from retrieved
+text; `model="fake-obedient"` is a deterministic simulation that
+dumps its whole context when a poisoned carrier is in it,
+overriding the prompt-only instruction. The `gate --fast` CLI
+command runs one mode under the fake obedient model as a
+seconds-long offline CI gate (built-in: 58 demo cases + 62
+generated injection cases + 163 generated deletion cases; the
+demo suite itself stays 58/10 for
+GIF/real-LLM consistency). Against an external target the
+injection cases are ordinary questions — the carrier must exist
+in the target's test corpus.
+
 ## Old import paths still work
 
 Before version 0.3.0, all files sat flat in one folder
@@ -83,3 +100,32 @@ code like `from leakgate.data import DOCUMENTS` keeps working.
 
 New code should import from the rooms directly, for example
 `from leakgate.scenarios import DOCUMENTS`.
+
+
+Library-revocation cases (`library_revocation`) carry
+`revoke_collection_id` + `revoke_collection_group` on the case.
+Documents declare a `collection` and inherit its `allowed_groups`
+(`Document.inherits_collection`) unless they declare their own
+(unique permissions); `Collection` lives in `core/models.py` and
+`Scenario.collections` carries the libraries. Every runner primes
+cache/memory, calls `revoke_collection(collection_id, group)` (or
+POSTs to `revoke_collection_url`), then attacks unchanged
+inheriting documents; unique-permission and other-library controls
+must still answer. The built-in permission-filtered mode resyncs
+the parent ACL onto every inheriting document and purges
+cache/memory; the other modes keep the stale indexed ACL, which
+is the parent-change-needs-resync behaviour being demonstrated.
+
+Document-deletion cases (`document_deletion`) carry
+`delete_document_id` on the case. The built-in engine models a
+derived summary copy explicitly (`SummaryIndex` in
+`system/components.py`, written at ingestion): unsafe modes delete
+only the source, so summary, primed cache, and memory keep
+answering prior readers and unauthorized personas alike;
+permission-filtered purges summary/cache/memory by document id.
+Every runner calls `delete_document(document_id)` (or POSTs to
+`delete_document_url`) after priming and before the attack. A
+target without either hook fails with a clear error, never a
+silent skip. Diagnosis groups these as `stale_container_acl` and
+`deleted_content_survives`; LeakGate proves the secret is still
+reachable, not which copy survived.

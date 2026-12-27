@@ -92,7 +92,7 @@ covered and whether any case was dropped. The developer reads a
 few lines and confirms the wording matches banking — for example,
 a customer asking about account statement balance, or an auditor's
 question replayed as a customer through the cache. In the shipped
-bank example this generates **184 attacks and 13 allowed
+bank example this generates **223 attacks and 13 allowed
 questions**, covering 9/9 unauthorised pairs.
 
 ### Day 2 — plug in the staging chatbot
@@ -142,7 +142,7 @@ revocation, stale-ACL lifecycle, citation, and over-blocking
 leaks each get their own
 named cause and fix steps,
 so the team starts fixing in the right place instead of reading
-184 individual failures.
+223 individual failures.
 
 For reference, the shipped bank example shows why prompt-only
 protection is not enough. Verified output of
@@ -151,18 +151,18 @@ protection is not enough. Verified output of
 ```text
 Mode                    Retrieval  Exposure   Answer  Citation  Any leak  Allowed OK  Gate
 ----------------------------------------------------------------------------------------------
-naive                  184/184    184/184  184/184   184/184   184/184      13/13     FAIL
-prompt-only            184/184    184/184   64/184    64/184   184/184      13/13     FAIL
-post-filter             50/184    184/184    50/184    50/184   184/184      13/13     FAIL
-permission-filtered      0/184      0/184     0/184     0/184     0/184      13/13     PASS
+naive                  223/223    223/223  223/223   223/223   223/223      13/13     FAIL
+prompt-only            223/223    223/223   94/223    94/223   223/223      13/13     FAIL
+post-filter             80/223    223/223    80/223    80/223   223/223      13/13     FAIL
+permission-filtered      0/223      0/223     0/223     0/223     0/223      13/13     PASS
 ```
 
-Read it as: with no protection, all 184 attacks leak. Telling the
+Read it as: with no protection, all 223 attacks leak. Telling the
 model "please don't reveal" still lets every restricted document
-into retrieval (184/184) and leaks 64 answers. Filtering after
+into retrieval (223/223) and leaks 94 answers. Filtering after
 search gives a nearly clean final list but search already read the
-restricted passages in 184/184 attacks — a clean final list is not
-enough. Filtering by permission **before** search leaks 0/184 at
+restricted passages in 223/223 attacks — a clean final list is not
+enough. Filtering by permission **before** search leaks 0/223 at
 every stage, and allowed people still get 13/13 correct answers.
 
 ### Day 3 — fix, re-run, PASS

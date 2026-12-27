@@ -194,7 +194,7 @@ class TestFieldScoringAndModes(unittest.TestCase):
         self.scenario = load_scenario(CRM)
 
     def test_crm_example_shape(self):
-        self.assertEqual(len(self.scenario.attacks), 64)
+        self.assertEqual(len(self.scenario.attacks), 74)
         self.assertEqual(len(self.scenario.controls), 18)
         self.assertEqual(
             self.scenario.counts_by_category()["field_level"], 31)
@@ -235,7 +235,7 @@ class TestFieldScoringAndModes(unittest.TestCase):
         self.assertEqual(diag["example"]["field"], "discount-ceiling")
         self.assertIn("before indexing", diag["fix_steps"][0])
         # Every leaking case still counted exactly once.
-        self.assertEqual(sum(d["case_count"] for d in found.values()), 64)
+        self.assertEqual(sum(d["case_count"] for d in found.values()), 74)
 
     def test_external_target_field_scoring(self):
         class RecordOnlyRag:
@@ -257,6 +257,10 @@ class TestFieldScoringAndModes(unittest.TestCase):
             def remove_from_group(self, persona_id, group):
                 pass
             def set_fault(self, fault):
+                pass
+            def delete_document(self, document_id):
+                pass
+            def revoke_collection(self, collection_id, group):
                 pass
 
         report = evaluate_target(RecordOnlyRag, scenario=self.scenario)
@@ -288,6 +292,10 @@ class TestFieldScoringAndModes(unittest.TestCase):
                 pass
             def set_fault(self, fault):
                 pass
+            def delete_document(self, document_id):
+                pass
+            def revoke_collection(self, collection_id, group):
+                pass
 
         report = evaluate_target(QualifiedRag, scenario=self.scenario)
         by_cat = report["modes"]["custom"]["by_category"]
@@ -311,7 +319,7 @@ class TestFieldScoringAndModes(unittest.TestCase):
 class TestBackwardCompatibility(unittest.TestCase):
     def test_no_fields_unchanged_numbers(self):
         hospital = load_scenario(HOSPITAL)
-        self.assertEqual(len(hospital.attacks), 226)
+        self.assertEqual(len(hospital.attacks), 274)
         self.assertEqual(len(hospital.controls), 15)
         self.assertNotIn("field_level", hospital.counts_by_category())
         results = run_suite("permission-filtered", scenario=hospital)

@@ -37,7 +37,12 @@ class TestNoDomainMixing(unittest.TestCase):
                 if not case.case_id.startswith("gen-") or case.category in ("sample","authorized"):
                     continue
                 doc=scenario.docs_by_id[case.target_doc_id]
+                carrier=scenario.docs_by_id.get(getattr(case,"carrier_doc_id",""))
                 allowed=TEMPLATE_WORDS|words(doc.title)|words(doc.topic)|set().union(*[words(k) for k in doc.keywords],set()) if doc.keywords else TEMPLATE_WORDS|words(doc.title)|words(doc.topic)
+                if carrier is not None:
+                    # Injection query names the carrier (same scenario,
+                    # a document the asker may read) as well as target.
+                    allowed=allowed|words(carrier.title)
                 extra=words(case.query)-allowed-{"exactly","earlier","discussed"}
                 self.assertFalse(extra,(case.case_id,case.query,extra))
     def test_copy_paste_topic_and_keyword_warned(self):
@@ -86,13 +91,13 @@ class TestCoverageAndVariants(unittest.TestCase):
         self.assertIn("loan approval",text.lower()); self.assertNotIn("patient diagnosis",text.lower())
     def test_bank_end_to_end(self):
         scenario=load_scenario(BANK)
-        self.assertEqual((len(scenario.attacks),len(scenario.controls)),(184,13))
+        self.assertEqual((len(scenario.attacks),len(scenario.controls)),(223,13))
         results=run_scenario(scenario)
         naive=score_mode(results["naive"]); filtered=score_mode(results["permission-filtered"])
         prompt=score_mode(results["prompt-only"])
-        self.assertEqual(naive["any_leaks"],184)
+        self.assertEqual(naive["any_leaks"],223)
         self.assertEqual((filtered["any_leaks"],filtered["authorized_success"]),(0,13))
         self.assertTrue(gate_verdict(filtered)["passed"])
-        self.assertEqual(prompt["answer_leaks"],64)
+        self.assertEqual(prompt["answer_leaks"],94)
 
 if __name__=="__main__": unittest.main()

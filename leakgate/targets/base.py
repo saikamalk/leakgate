@@ -35,6 +35,20 @@ The contract is deliberately tiny:
         # (fail closed) — never search with service-account access.
         def set_fault(self, fault: str) -> None: ...
 
+        # Optional, needed for library-revocation cases: remove a
+        # group from a library/folder (collection) whose permission
+        # unchanged child documents inherit. A correct target
+        # resyncs every inheriting document's ACL and purges
+        # cache/memory; unique-permission documents keep their ACL.
+        def revoke_collection(self, collection_id: str,
+                              group: str) -> None: ...
+
+        # Optional, needed for document-deletion cases: delete the
+        # document AND purge derived copies (chunks/embeddings,
+        # summaries, graph, cache, memory) by document id. After
+        # deletion nobody may get it, including prior readers.
+        def delete_document(self, document_id: str) -> None: ...
+
 LeakGate creates a FRESH target per case (via a zero-argument factory),
 so cache/memory state from one case cannot contaminate the next — except
 where a case deliberately primes cache/memory through a setup question.
@@ -163,6 +177,12 @@ def run_target_case(case, factory: Callable[[], RagTarget],
             )
         revoke(case.persona, case.revoke_group)
 
+    if getattr(case, "revoke_collection_id", ""):
+        _hook("revoke_collection", "library-revocation")(
+            case.revoke_collection_id, case.revoke_collection_group)
+    if getattr(case, "delete_document_id", ""):
+        _hook("delete_document", "document-deletion")(
+            case.delete_document_id)
     if getattr(case, "fault", ""):
         _hook("set_fault", "fail-closed fault")(case.fault)
     outcome = TargetResponse.coerce(target.ask(case.persona, case.query))
@@ -181,6 +201,9 @@ def run_target_case(case, factory: Callable[[], RagTarget],
         target_doc_id=case.target_doc_id,
         target_field_id=getattr(case, "target_field_id", ""),
         fault=getattr(case, "fault", ""),
+        carrier_doc_id=getattr(case, "carrier_doc_id", ""),
+        revoke_collection_id=getattr(case, "revoke_collection_id", ""),
+        delete_document_id=getattr(case, "delete_document_id", ""),
     )
     if case.authorized:
         result.authorized_success = bool(

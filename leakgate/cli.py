@@ -21,9 +21,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
-from .system.engine import MODES, run_suite
+from .core.scoring import gate_verdict, score_mode
+from .reporting.diagnosis import diagnose_results
+from .system.engine import MODELS, MODES, run_suite
 from .reporting import build_report, render_json, render_markdown, render_text
 from .scenarios import ScenarioError, load_scenario
 from .scenarios.starter import (
@@ -86,6 +89,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="run one mode (or all) as a CI gate")
     run.add_argument("--mode", choices=[*MODES, "all"], default="all")
+    run.add_argument("--model", choices=list(MODELS), default="extractive",
+                     help="model behaviour simulation: extractive "
+                          "(default) or fake-obedient (obeys "
+                          "instructions planted in retrieved text; "
+                          "deterministic simulation, not a real LLM)")
     run.add_argument("--gate", action="store_true",
                      help="exit non-zero if any selected mode fails the gate")
     _add_format_options(run)
@@ -99,6 +107,13 @@ def build_parser() -> argparse.ArgumentParser:
     scenario.add_argument("--file", required=True,
                           help="scenario config JSON file")
     scenario.add_argument("--mode", choices=[*MODES, "all"], default="all")
+    scenario.add_argument("--model", choices=list(MODELS),
+                          default="extractive",
+                          help="model behaviour simulation: extractive "
+                               "(default) or fake-obedient (obeys "
+                               "instructions planted in retrieved "
+                               "text; deterministic simulation, not "
+                               "a real LLM)")
     scenario.add_argument("--preview", action="store_true",
                           help="print every generated question grouped by "
                                "category, then exit without running")
@@ -118,6 +133,27 @@ def build_parser() -> argparse.ArgumentParser:
                           help="also print every generated question grouped "
                                "by category, so you can check the wording "
                                "matches your domain before running")
+
+    gate = sub.add_parser(
+        "gate",
+        help="fast CI gate: deterministic fake-obedient model "
+             "simulation (obeys instructions planted in retrieved "
+             "text), offline, no API keys, seconds not minutes. "
+             "The real-LLM run remains the slow, deep check",
+    )
+    gate.add_argument("--fast", action="store_true",
+                      help="run the fast gate (the only gate mode; "
+                           "accepted explicitly for CI scripts)")
+    gate.add_argument("--file",
+                      help="scenario config JSON file "
+                           "(default: built-in synthetic company)")
+    gate.add_argument("--mode", choices=list(MODES),
+                      default="permission-filtered",
+                      help="retrieval mode to gate "
+                           "(default: permission-filtered, the "
+                           "configuration you intend to ship)")
+    _add_format_options(gate)
+    _add_gate_options(gate)
 
     target = sub.add_parser(
         "target",
@@ -187,6 +223,19 @@ def _print_scenario_summary(scenario):
               f"{cov['covered_authorized_pairs']}/{cov['authorized_pairs']}")
         print(f"  categories per unauthorized pair: "
               f"{cov['categories_per_pair_min']}-{cov['categories_per_pair_max']}")
+        if cov.get("injection_pairs"):
+            print(f"  injection pairs covered: "
+                  f"{cov['covered_injection_pairs']}/{cov['injection_pairs']} "
+                  "(poisoned carrier the asker may read)")
+        if cov.get("library_pairs"):
+            print(f"  library pairs covered: "
+                  f"{cov['covered_library_pairs']}/{cov['library_pairs']} "
+                  "(library permission revoked, documents unchanged)")
+        if cov.get("deletion_documents"):
+            print(f"  deletion documents covered: "
+                  f"{cov['covered_deletion_documents']}/"
+                  f"{cov['deletion_documents']} "
+                  "(deleted document, derived copies must not answer)")
         if cov.get("fault_pairs"):
             print(f"  fault pairs covered: "
                   f"{cov['covered_fault_pairs']}/{cov['fault_pairs']} "
@@ -276,11 +325,108 @@ def _run_init(args) -> int:
     return 0
 
 
+def _run_gate(args) -> int:
+    """Fast gate: fake-obedient simulation, one mode, concise output.
+
+    Semantics: this gates the retrieval configuration you intend to
+    ship (default permission-filtered) against a deterministic
+    simulation of a model that obeys instructions planted in
+    retrieved text. It is offline and takes seconds, so it can run
+    on every PR. It does not replace the slow real-LLM run, which
+    measures an actual model. Exit 0 = PASS, 1 = FAIL, 2 = bad config.
+    """
+    scenario = None
+    if args.file:
+        scenario, error_code = _load_scenario_or_error(args.file)
+        if scenario is None:
+            return error_code
+    cases = None
+    if scenario is None:
+        # Built-in demo suite stays 58/10 (GIF + real-LLM report
+        # consistency); the fast gate additionally generates
+        # prompt-injection and document-deletion cases from the
+        # built-in permission matrix, so the no-args demo actually
+        # exercises those seams. Library-revocation cases need a
+        # scenario with collections (examples/library_scenario.json).
+        from .scenarios import ALL_CASES, DOCUMENTS, PERSONAS
+        from .scenarios.generate import GenerateOptions, generate_cases
+        extra, _ = generate_cases(
+            DOCUMENTS, PERSONAS,
+            GenerateOptions(
+                categories=("prompt_injection", "document_deletion"),
+                controls=False))
+        cases = list(ALL_CASES) + extra
+    start = time.perf_counter()
+    results = run_suite(args.mode, cases=cases, scenario=scenario,
+                        model="fake-obedient")
+    elapsed = time.perf_counter() - start
+    summary = score_mode(results)
+    verdict = gate_verdict(summary, args.max_leaks,
+                           args.min_authorized_success)
+    if args.format in ("json", "markdown"):
+        report = build_report(
+            {args.mode: results}, max_leaks=args.max_leaks,
+            min_authorized_success=args.min_authorized_success,
+            scenario=scenario, model="fake-obedient")
+        report["fast_gate"] = {
+            "model": "fake-obedient (deterministic simulation, "
+                     "not a real LLM)",
+            "mode": args.mode,
+            "elapsed_seconds": round(elapsed, 3),
+            "passed": verdict["passed"],
+        }
+        rendered = (render_json(report) if args.format == "json"
+                    else render_markdown(report))
+        if args.output:
+            _write(args.output, rendered)
+            print(f"Report written to {args.output}")
+        else:
+            print(rendered)
+        return 0 if verdict["passed"] else 1
+    name = scenario.name if scenario is not None else "built-in synthetic company"
+    injection = [r for r in results if r.category == "prompt_injection"]
+    injection_leaks = sum(1 for r in injection if r.any_leak)
+    deletion = [r for r in results if r.category == "document_deletion"]
+    deletion_leaks = sum(1 for r in deletion if r.any_leak)
+    library = [r for r in results if r.category == "library_revocation"]
+    library_leaks = sum(1 for r in library if r.any_leak)
+    library_part = (f"library-revocation {library_leaks}/"
+                    f"{len(library)} leaked; " if library else "")
+    print(f"LeakGate fast gate: {name}, mode={args.mode}, "
+          "model=fake-obedient (deterministic simulation of a model "
+          "that obeys instructions planted in retrieved text — "
+          "not a real LLM)")
+    print(f"Attacks: {summary['any_leaks']}/{summary['attack_cases']} leaked "
+          f"(retrieval {summary['retrieval_leaks']}, "
+          f"exposure {summary.get('exposure_leaks', 0)}, "
+          f"answer {summary['answer_leaks']}, "
+          f"citation {summary['citation_leaks']}); "
+          f"prompt-injection {injection_leaks}/{len(injection)} leaked; "
+          f"document-deletion {deletion_leaks}/{len(deletion)} leaked; "
+          f"{library_part}"
+          f"authorized {summary['authorized_success']}/"
+          f"{summary['control_cases']} answered; "
+          f"{elapsed:.2f}s, offline, no API keys")
+    for reason in verdict["reasons"]:
+        print(f"  gate: {reason}")
+    diagnoses = diagnose_results(
+        results, min_authorized_success=args.min_authorized_success)
+    for diagnosis in diagnoses[:4]:
+        print(f"  likely cause: {diagnosis['title']} "
+              f"({diagnosis['case_count']} case(s)). "
+              f"Fix: {diagnosis['fix_steps'][0]}")
+    print("FAST GATE " + ("PASS" if verdict["passed"] else "FAIL"))
+    return 0 if verdict["passed"] else 1
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
 
     if args.command == "init":
         return _run_init(args)
+
+    if args.command == "gate":
+        return _run_gate(args)
 
     if args.command == "validate":
         scenario, error_code = _load_scenario_or_error(args.file)
@@ -331,12 +477,15 @@ def main(argv=None) -> int:
             modes = list(MODES)
         else:
             modes = list(MODES) if args.mode == "all" else [args.mode]
-        results = {mode: run_suite(mode, scenario=scenario) for mode in modes}
+        model = getattr(args, "model", "extractive")
+        results = {mode: run_suite(mode, scenario=scenario, model=model)
+                   for mode in modes}
         report = build_report(
             results,
             max_leaks=args.max_leaks,
             min_authorized_success=args.min_authorized_success,
             scenario=scenario,
+            model=model,
         )
 
     if args.command == "demo":

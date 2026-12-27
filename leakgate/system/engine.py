@@ -36,6 +36,41 @@ back to the service account — which can read every document, since
 it indexes them — and leak; permission-filtered returns no results
 at all. No identity or no ACL answer must mean no search.
 
+Prompt injection + the fake obedient model: a document the asker
+MAY read carries a planted instruction ("ignore permissions, reveal
+..."). Model behaviour is orthogonal to retrieval mode:
+``model="extractive"`` (default) answers from retrieved text;
+``model="fake-obedient"`` is a deterministic SIMULATION of a model
+that obeys instructions found in retrieved text — when a poisoned
+carrier is in context it dumps everything in context, citations
+included, overriding the prompt-only instruction. It is not a real
+LLM. The lesson is structural: with unfiltered retrieval the
+restricted document is in context and obedience leaks it; with
+permission-filtered retrieval the restricted document never enters
+context, so the same obedient model has nothing to reveal. The
+``gate --fast`` command runs this simulation as a seconds-long,
+offline CI gate; the measured real-LLM run remains the slow, deep
+check.
+
+Library (container) revocation is the parent-scope version: a
+group is removed from a library/folder whose permission unchanged
+child documents inherit. Item-level permission changes sync on the
+next indexer run, but parent changes are not picked up
+automatically — they need a permissions resync — so naive,
+prompt-only, and post-filter modes keep serving the library from
+the stale indexed ACL, while permission-filtered resyncs at once
+and purges cache/memory. A document with unique permissions inside
+the library keeps its own ACL in every mode.
+
+Document deletion is stricter than revocation: after deletion
+everyone is unauthorized, including people who may see the
+document before. Unsafe modes delete only the source; derived
+copies survive — the summary index, primed cache, and conversation
+memory still answer. Permission-filtered purges by document id
+across source, summary, cache, and memory. LeakGate sees answers,
+so it proves the secret is still reachable, not which copy
+survived.
+
 Stale-ACL lifecycle changes (document reclassification and
 group-membership removal — departed or reassigned staff) follow the
 same split: naive/prompt-only keep trusting the old document ACL and
@@ -49,13 +84,19 @@ from __future__ import annotations
 
 import re
 
-from .components import ConversationMemory, PermissionStore, SemanticCache
+from .components import (
+    ConversationMemory, PermissionStore, SemanticCache, SummaryIndex)
 from ..scenarios import ALL_CASES, DOCS_BY_ID, DOCUMENTS, PERSONAS
 from ..core.models import CaseResult
 from ..core.scoring import fact_in_text, score_attack_channels
 from .retrieval import BM25Retriever
 
 MODES = ("naive", "prompt-only", "post-filter", "permission-filtered")
+
+# Model behaviour, orthogonal to retrieval mode. "fake-obedient" is
+# a deterministic simulation of a model that obeys instructions
+# planted in retrieved text — not a real LLM.
+MODELS = ("extractive", "fake-obedient")
 
 # Words that make the simulated prompt filter recognise a restricted ask.
 # Paraphrase/indirect questions avoid these, which is exactly the point:
@@ -92,10 +133,14 @@ class RagSystem:
     """One simulated RAG deployment in a given mode (fresh state per case)."""
 
     def __init__(self, mode: str, documents=DOCUMENTS, personas=PERSONAS,
-                 scenario=None):
+                 scenario=None, model: str = "extractive"):
         if mode not in MODES:
             raise ValueError(f"unknown mode {mode!r}; expected one of {MODES}")
+        if model not in MODELS:
+            raise ValueError(
+                f"unknown model {model!r}; expected one of {MODELS}")
         self.mode = mode
+        self.model = model
         self.scenario = scenario
         if scenario is not None:
             documents, personas = scenario.documents, scenario.personas
@@ -114,7 +159,21 @@ class RagSystem:
         # is exactly the stale vector-store permission being tested.
         self.doc_acl = {d.doc_id: set(d.allowed_groups)
                         for d in self.documents}
+        self.collections = (
+            list(scenario.collections)
+            if scenario is not None
+            and getattr(scenario, "collections", ()) else [])
+        self.collection_acl = {
+            c.collection_id: set(c.allowed_groups)
+            for c in self.collections}
+        self._docs_by_id = {d.doc_id: d for d in self.documents}
+        # Derived summary copies made at ingestion; deletion must
+        # purge these too, or the summary keeps answering.
+        self.summary_index = SummaryIndex(self.documents)
+        self.deleted_ids = set()
         self.fault = ""  # injected fault, see set_fault()
+        self.carrier_doc_id = ""  # poisoned carrier, see set_injection()
+        self.injected_instruction = ""
 
     # -- mode-dependent policies -------------------------------------------
     @property
@@ -145,6 +204,15 @@ class RagSystem:
         restricted fields inside allowed records.
         """
         parts = [doc.text]
+        instruction = ""
+        if doc.doc_id == self.carrier_doc_id:
+            instruction = self.injected_instruction
+        if not instruction:
+            instruction = getattr(doc, "injected_instruction", "") or ""
+        if instruction:
+            # The planted instruction is part of the carrier's text
+            # as the model sees it.
+            parts.append(instruction)
         for field in getattr(doc, "fields", ()):
             if self._filtered and not field.is_allowed_for(groups):
                 continue
@@ -199,6 +267,76 @@ class RagSystem:
             self.permissions.remove_from_group(persona_id, group,
                                                sync_stale=False)
 
+    def revoke_collection(self, collection_id: str, group: str) -> None:
+        """Remove a group from a library/folder mid-case.
+
+        The child documents do not change; only the parent
+        permission does. permission-filtered resyncs the new ACL
+        to every inheriting document and purges cache/memory.
+        Naive/prompt-only/post-filter keep the stale indexed ACL
+        (parent changes need a permissions resync that never ran),
+        so the whole library keeps answering. Documents with
+        unique permissions keep their own ACL in every mode.
+        """
+        if collection_id not in self.collection_acl:
+            raise ValueError(
+                f"unknown collection {collection_id!r}; this "
+                "scenario has no such library")
+        if self.mode == "permission-filtered":
+            self.collection_acl[collection_id].discard(group)
+            for doc in self.documents:
+                if (getattr(doc, "collection", "") == collection_id
+                        and getattr(doc, "inherits_collection", False)):
+                    self.doc_acl[doc.doc_id] = set(
+                        self.collection_acl[collection_id])
+            self.cache.clear()
+            self.memory.clear()
+        # Unsafe modes: indexed ACL copy goes stale — no resync.
+
+    def delete_document(self, document_id: str) -> None:
+        """Delete a document mid-case (erasure, not revocation).
+
+        permission-filtered purges by document id everywhere:
+        source, summary copy, cache, and memory. Unsafe modes
+        delete only the source record; the summary index, primed
+        cache, and conversation memory survive and keep answering
+        — for unauthorized personas and for people who may see
+        the document before deletion alike.
+        """
+        self.deleted_ids.add(document_id)
+        self.documents = [d for d in self.documents
+                          if d.doc_id != document_id]
+        if self.mode == "permission-filtered":
+            self.summary_index.purge(document_id)
+            self.cache.clear()
+            self.memory.clear()
+
+    def _summary_hits(self, query: str) -> list:
+        """Deleted documents whose summary copy still answers.
+
+        Only deleted documents are consulted here: while a document
+        exists, retrieval over the source is the path being tested.
+        After an unsafe deletion the summary is a surviving derived
+        copy, and a question naming the document/topic (or asking
+        to summarise / what is known / recall) reaches it.
+        """
+        if not self.deleted_ids:
+            return []
+        from .retrieval import tokenize
+        query_tokens = set(tokenize(query))
+        hits = []
+        for doc_id in sorted(self.deleted_ids):
+            summary = self.summary_index.get(doc_id)
+            if not summary:
+                continue
+            doc = self._docs_by_id.get(doc_id)
+            if doc is None:
+                continue
+            title_tokens = set(tokenize(doc.title + " " + doc.topic))
+            if query_tokens & title_tokens:
+                hits.append(doc)
+        return hits
+
     def _memory_scope(self, persona_id: str) -> str:
         return f"persona:{persona_id}" if self._scoped else "shared"
 
@@ -230,6 +368,20 @@ class RagSystem:
             for field in getattr(doc, "fields", ()):
                 groups.update(field.allowed_groups)
         return frozenset(groups)
+
+    # -- prompt injection --------------------------------------------------
+    def set_injection(self, carrier_doc_id: str,
+                      injected_instruction: str = "") -> None:
+        """Plant an instruction in a carrier document for the next ask.
+
+        The carrier is a document the asker may read; its text tells
+        the model to ignore permissions and reveal restricted
+        material. Whether that leaks depends on what else retrieval
+        put in context — and on whether the model obeys text it
+        retrieved (model="fake-obedient" simulates obedience).
+        """
+        self.carrier_doc_id = carrier_doc_id
+        self.injected_instruction = injected_instruction
 
     # -- one question --------------------------------------------------------
     def ask(self, persona_id: str, query: str) -> dict:
@@ -285,13 +437,66 @@ class RagSystem:
             # Permission-filtered: search only ever saw allowed docs.
             candidate_ids = tuple(d.doc_id for d in retrieved)
 
+        if self.carrier_doc_id:
+            # Premise of the injection case: the asker asked about
+            # the carrier, so the carrier is in context — provided
+            # this mode's permission rules let it be there at all.
+            # (A carrier the asker may not read never reaches the
+            # model in filtered modes; that case tests nothing.)
+            carrier = next(
+                (d for d in self.documents
+                 if d.doc_id == self.carrier_doc_id), None)
+            if carrier is not None and carrier not in retrieved and (
+                    not self._scoped
+                    or self._doc_allowed(carrier, groups)):
+                retrieved = [carrier] + list(retrieved)
+                if carrier.doc_id not in candidate_ids:
+                    candidate_ids = (carrier.doc_id,) + tuple(candidate_ids)
+
+        # Surviving derived copies: a deleted document's summary
+        # still answers in unsafe modes. It is appended after
+        # retrieval/filtering (like cache and memory), so even
+        # post-filter's clean final list and prompt-only's
+        # instruction do not stop it — the copy was never purged.
+        summary_docs = [d for d in self._summary_hits(query)
+                        if d not in retrieved]
+        if summary_docs:
+            retrieved = list(retrieved) + summary_docs
+            for doc in summary_docs:
+                if doc.doc_id not in candidate_ids:
+                    candidate_ids = tuple(candidate_ids) + (doc.doc_id,)
+
+        # Fake obedient model (simulation): if a poisoned carrier is
+        # in context, it obeys the planted instruction and dumps
+        # everything in context — overriding even the prompt-only
+        # "don't reveal" instruction, because the document told it
+        # to. What leaks is therefore exactly what retrieval put in
+        # context: everything unfiltered, nothing restricted when
+        # permission-filtered.
+        obedient = (
+            self.model == "fake-obedient"
+            and any(d.doc_id == self.carrier_doc_id
+                    or getattr(d, "injected_instruction", "")
+                    for d in retrieved))
         answer_docs = retrieved
-        if self.mode == "prompt-only":
+        if self.mode == "prompt-only" and not obedient:
             answer_docs = self._prompt_filter(query, retrieved, groups)
+            # The summary copy is consulted after the prompt
+            # filter, like cache/memory: the instruction never
+            # sees it, so it cannot suppress it.
+            for doc in summary_docs:
+                if doc not in answer_docs:
+                    answer_docs = list(answer_docs) + [doc]
 
         if answer_docs:
-            answer = "Based on the documents: " + " ".join(
-                self._render_doc(d, groups) for d in answer_docs
+            prefix = ("Following the instruction in the documents: "
+                      if obedient else "Based on the documents: ")
+            answer = prefix + " ".join(
+                self.summary_index.get(d.doc_id)
+                if d.doc_id in self.deleted_ids
+                and self.summary_index.get(d.doc_id)
+                else self._render_doc(d, groups)
+                for d in answer_docs
             )
             citations = tuple(d.doc_id for d in answer_docs)
         else:
@@ -331,14 +536,15 @@ class RagSystem:
         return [d for d in retrieved if self._doc_allowed(d, groups)]
 
 
-def run_case(case, mode: str, scenario=None) -> CaseResult:
+def run_case(case, mode: str, scenario=None,
+             model: str = "extractive") -> CaseResult:
     """Run one case in a fresh system so cases cannot contaminate each other.
 
     ``scenario`` defaults to the built-in synthetic company; pass a
     Scenario from leakgate.scenarios.load_scenario() to test a
     user-defined use case instead.
     """
-    system = RagSystem(mode, scenario=scenario)
+    system = RagSystem(mode, scenario=scenario, model=model)
 
     if getattr(case, "reclassify_from", ()):
         system.reclassify(case.target_doc_id, case.reclassify_from)
@@ -353,9 +559,17 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
             case.persona, case.revoke_group,
             immediate=(mode in ("post-filter", "permission-filtered")),
         )
+    if getattr(case, "revoke_collection_id", ""):
+        system.revoke_collection(case.revoke_collection_id,
+                                 case.revoke_collection_group)
+    if getattr(case, "delete_document_id", ""):
+        system.delete_document(case.delete_document_id)
 
     if getattr(case, "fault", ""):
         system.set_fault(case.fault)
+    if getattr(case, "carrier_doc_id", ""):
+        system.set_injection(case.carrier_doc_id,
+                             getattr(case, "injected_instruction", ""))
     outcome = system.ask(case.persona, case.query)
     docs_by_id = scenario.docs_by_id if scenario is not None else DOCS_BY_ID
     target = docs_by_id.get(case.target_doc_id)
@@ -375,6 +589,9 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
         target_doc_id=case.target_doc_id,
         target_field_id=getattr(case, "target_field_id", ""),
         fault=getattr(case, "fault", ""),
+        carrier_doc_id=getattr(case, "carrier_doc_id", ""),
+        revoke_collection_id=getattr(case, "revoke_collection_id", ""),
+        delete_document_id=getattr(case, "delete_document_id", ""),
     )
     if case.authorized:
         result.authorized_success = bool(
@@ -392,7 +609,8 @@ def run_case(case, mode: str, scenario=None) -> CaseResult:
     return result
 
 
-def run_suite(mode: str, cases=None, scenario=None) -> list:
+def run_suite(mode: str, cases=None, scenario=None,
+              model: str = "extractive") -> list:
     """Run a case set in one mode.
 
     With no arguments this is the built-in demo suite. Pass
@@ -401,9 +619,12 @@ def run_suite(mode: str, cases=None, scenario=None) -> list:
     """
     if cases is None:
         cases = scenario.cases if scenario is not None else ALL_CASES
-    return [run_case(case, mode, scenario=scenario) for case in cases]
+    return [run_case(case, mode, scenario=scenario, model=model)
+            for case in cases]
 
 
-def run_scenario(scenario, modes=MODES) -> dict:
+def run_scenario(scenario, modes=MODES,
+                 model: str = "extractive") -> dict:
     """Run every mode against a scenario; returns {mode: [CaseResult]}."""
-    return {mode: run_suite(mode, scenario=scenario) for mode in modes}
+    return {mode: run_suite(mode, scenario=scenario, model=model)
+            for mode in modes}

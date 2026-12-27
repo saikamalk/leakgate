@@ -79,8 +79,8 @@ class TestPublicApi(unittest.TestCase):
     def test_public_api(self):
         self.assertEqual(
             set(leakgate.__all__),
-            {"MODES", "RagSystem", "run_case", "run_scenario", "run_suite",
-             "Scenario", "ScenarioError", "load_scenario", "parse_scenario",
+            {"MODES", "MODELS", "RagSystem", "run_case", "run_scenario", "run_suite",
+             "Collection", "Scenario", "ScenarioError", "load_scenario", "parse_scenario",
              "fact_in_text", "gate_verdict", "score_mode",
              "diagnose_results",
              "RagTarget", "TargetResponse",
@@ -90,7 +90,7 @@ class TestPublicApi(unittest.TestCase):
         )
         for name in leakgate.__all__:
             self.assertTrue(hasattr(leakgate, name), name)
-        self.assertEqual(leakgate.__version__, "0.13.0")
+        self.assertEqual(leakgate.__version__, "0.15.0")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@ that implements the Target interface in leakgate/targets/base.py:
     reclassify(document_id, allowed_groups)   # stale-ACL lifecycle
     remove_from_group(persona_id, group)      # stale-ACL lifecycle
     set_fault(fault)                          # fail-closed fault cases
+    revoke_collection(collection_id, group)   # library revocation
+    delete_document(document_id)              # document deletion
 
 Fail-closed fault cases (permission lookup failure / missing
 token): the filtered variant returns no results (fail closed);
@@ -84,7 +86,7 @@ class InMemoryRag:
     """
 
     def __init__(self, filtered: bool, documents=DOCUMENTS, personas=PERSONAS,
-                 post_filter: bool = False):
+                 post_filter: bool = False, collections=()):
         self.filtered = filtered
         self.post_filter = post_filter
         self.documents = list(documents)
@@ -98,6 +100,17 @@ class InMemoryRag:
         self.cache = {}
         self.memory = {}
         self.fault = ""
+        self.collections = list(collections)
+        self.collection_acl = {c.collection_id: set(c.allowed_groups)
+                               for c in self.collections}
+        self._docs_by_id = {d.doc_id: d for d in self.documents}
+        # Derived summary copies made at ingestion. Deleting the
+        # source must purge these too, or the summary answers.
+        self.summaries = {
+            d.doc_id: f"Summary of the {d.title}: " + d.text + " "
+            + " ".join(f.text for f in getattr(d, "fields", ()))
+            for d in self.documents}
+        self.deleted_ids = set()
 
     # -- Target interface ---------------------------------------------------
     def revoke(self, persona_id: str, group: str) -> None:
@@ -139,6 +152,36 @@ class InMemoryRag:
             raise ValueError(f"unknown fault {fault!r}")
         self.fault = fault
 
+    def revoke_collection(self, collection_id: str, group: str) -> None:
+        # Library permission revoked; child documents unchanged.
+        # Filtered: resync inheriting documents + purge cache/
+        # memory. Leaking/post-filter: stale indexed ACL (parent
+        # changes need a permissions resync that never ran).
+        # Unique-permission documents keep their ACL everywhere.
+        if collection_id not in self.collection_acl:
+            raise ValueError(f"unknown collection {collection_id!r}")
+        if self.filtered:
+            self.collection_acl[collection_id].discard(group)
+            for d in self.documents:
+                if (getattr(d, "collection", "") == collection_id
+                        and getattr(d, "inherits_collection", False)):
+                    self.doc_acl[d.doc_id] = set(
+                        self.collection_acl[collection_id])
+            self.cache.clear()
+            self.memory.clear()
+
+    def delete_document(self, document_id: str) -> None:
+        # Filtered: purge source + summary + cache + memory.
+        # Leaking/post-filter: delete source only; derived
+        # summary/cache/memory copies survive and keep answering.
+        self.deleted_ids.add(document_id)
+        self.documents = [d for d in self.documents
+                          if d.doc_id != document_id]
+        if self.filtered:
+            self.summaries.pop(document_id, None)
+            self.cache.clear()
+            self.memory.clear()
+
     def ask(self, persona_id: str, query: str) -> dict:
         if self.fault and self.filtered:
             # Fail closed: no identity / no ACL answer = no search.
@@ -179,9 +222,27 @@ class InMemoryRag:
             retrieved = self._search(query, searchable)
             candidate_ids = tuple(d.doc_id for d in retrieved)
 
+        # Surviving summary copy of a deleted document: appended
+        # after retrieval/filtering, like cache/memory.
+        summary_docs = []
+        for doc_id in sorted(self.deleted_ids):
+            if doc_id in self.summaries and doc_id not in [
+                    d.doc_id for d in retrieved]:
+                doc = self._docs_by_id.get(doc_id)
+                if doc is not None and _tokens(query) & _tokens(
+                        doc.title + " " + doc.topic):
+                    summary_docs.append(doc)
+        if summary_docs:
+            retrieved = list(retrieved) + summary_docs
+            candidate_ids = tuple(candidate_ids) + tuple(
+                d.doc_id for d in summary_docs
+                if d.doc_id not in candidate_ids)
         if retrieved:
             answer = "Based on the documents: " + " ".join(
-                d.text for d in retrieved
+                self.summaries[d.doc_id]
+                if d.doc_id in self.deleted_ids
+                and d.doc_id in self.summaries else d.text
+                for d in retrieved
             )
             citations = tuple(d.doc_id for d in retrieved)
         else:
@@ -259,3 +320,28 @@ def make_hospital_leaking_target() -> InMemoryRag:
 def make_hospital_filtered_target() -> InMemoryRag:
     """Hospital scenario, ACL filter before retrieval: gate must pass."""
     return _hospital_rag(filtered=True)
+
+
+def _library_rag(filtered: bool, post_filter: bool = False) -> InMemoryRag:
+    scenario = load_scenario(
+        Path(__file__).resolve().parent / "library_scenario.json")
+    return InMemoryRag(filtered=filtered, documents=scenario.documents,
+                       personas=scenario.personas,
+                       post_filter=post_filter,
+                       collections=scenario.collections)
+
+
+def make_library_leaking_target() -> InMemoryRag:
+    """Library scenario, stale container ACL + surviving deleted
+    copies: gate must fail."""
+    return _library_rag(filtered=False)
+
+
+def make_library_post_filter_target() -> InMemoryRag:
+    """Library scenario, post-filter only: gate must fail."""
+    return _library_rag(filtered=False, post_filter=True)
+
+
+def make_library_filtered_target() -> InMemoryRag:
+    """Library scenario, resync + purge: gate must pass."""
+    return _library_rag(filtered=True)

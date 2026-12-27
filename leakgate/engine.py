@@ -10,5 +10,5 @@ from .system.engine import (
     run_suite,
 )
 
-__all__ = ["MODES", "RagSystem", "run_case", "run_scenario", "run_suite",
+__all__ = ["MODES", "MODELS", "RagSystem", "run_case", "run_scenario", "run_suite",
            "EXPLICIT_TERMS", "RECALL_TERMS"]
