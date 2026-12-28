@@ -206,6 +206,22 @@ documents to leak 29/29, FAIL, exit code `1`, diagnosed as
 never resynced) and `deleted_content_survives` (summary/cache/
 memory copies outlived the source).
 
+### `python3 -m leakgate scenario --file examples/tenant_scenario.json --mode permission-filtered --gate`
+
+The cross-tenant semantic-cache example: one SaaS chatbot serving
+Acme and Globex, each with its own discount policy on the same
+topic, plus a shared product guide with no tenant. `validate` on
+this file also prints semantic-cache pair coverage (9/9).
+
+Expected: 0/232 leaks, allowed questions 12/12, PASS, exit code
+`0`. With `--mode naive` or `--mode prompt-only` instead, expect
+the 25 semantic-cache cases to leak, 19/25 of them answers served
+from the cache itself, FAIL, exit code `1`. With
+`--mode post-filter`, expect 25/25 exposure-only (similarity
+matched another tenant's cache entry first, then filtered it —
+final answer clean), diagnosed as `semantic_cache_scope`: scope
+(tenant + permission set) before similarity, never after.
+
 ### `python3 -m leakgate gate --fast`
 
 The fast gate for CI: one retrieval mode (default
@@ -240,7 +256,11 @@ only — it cannot combine with `target`/`http-config`; your real
 chatbot receives the injection cases through its scenario).
 
 `run` and `scenario` also accept `--model fake-obedient` to run
-any mode comparison under the same simulation.
+any mode comparison under the same simulation. On the tenant
+example, `gate --fast --file examples/tenant_scenario.json`
+expects 0/232 leaked with `semantic-cache-cross-tenant 0/25
+leaked`, authorized 12/12, PASS, exit code `0`; `--mode naive`
+expects 232/232 and semantic-cache 25/25, FAIL, exit code `1`.
 
 ## 4. Test your own chatbot
 
@@ -291,7 +311,7 @@ python3 -m leakgate target \
 Expected: 0/58 leaks, allowed questions 10/10, PASS, exit code `0`.
 Change `filtered` to `leaking` in all URLs in the example file and
 expect leaks in 56/58 attacks, FAIL, exit code `1`. Change it to
-`post-filter` and expect a nearly clean final list (answer 4/58)
+`post-filter` and expect a nearly clean final list (answer 8/58)
 but pre-filter
 exposure 58/58, FAIL, exit code `1`.
 
@@ -313,7 +333,7 @@ Attacks the filter-after-search example chatbot: nearly clean
 final list, but search already read the secrets and primed memory
 still answers.
 
-Expected: retrieval/citation leaks 0/58, answer leaks 4/58,
+Expected: retrieval/citation leaks 4/58, answer leaks 8/58,
 pre-filter exposure
 58/58, FAIL, exit code `1`.
 
@@ -364,10 +384,10 @@ first leaks 0/223, allowed questions 13/13.
 
 ### `python3 -m unittest discover -s tests`
 
-Runs LeakGate's own test suite: 292 tests covering scoring, the gate,
+Runs LeakGate's own test suite: 328 tests covering scoring, the gate,
 attack creation, config checking, and the examples.
 
-Expected: `Ran 292 tests` and `OK`, exit code `0`.
+Expected: `Ran 328 tests` and `OK`, exit code `0`.
 
 ## 6. Get help on any command
 

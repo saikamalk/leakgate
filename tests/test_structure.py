@@ -90,7 +90,7 @@ class TestPublicApi(unittest.TestCase):
         )
         for name in leakgate.__all__:
             self.assertTrue(hasattr(leakgate, name), name)
-        self.assertEqual(leakgate.__version__, "0.15.0")
+        self.assertEqual(leakgate.__version__, "0.16.0")
 
 
 if __name__ == "__main__":

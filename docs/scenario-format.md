@@ -90,7 +90,7 @@ Top level of the file:
 | `name` | Yes | Name of your use case, shown in reports |
 | `description` | No | One or two plain sentences about it |
 | `groups` | No | List of all group names. If you include it, every group used below must be in this list — this catches spelling mistakes |
-| `personas` | Yes | The people: each has an `id`, optional `label`, and `groups` |
+| `personas` | Yes | The people: each has an `id`, optional `label`, `groups`, and optional `tenant` (their company in a multi-tenant system; see below) |
 | `documents` | Yes | The documents, explained below |
 | `collections` | No | Libraries/folders whose permission documents inherit (see below) |
 | `cases` | No | Your own hand-written test questions, added to the created ones |
@@ -105,6 +105,7 @@ Each document:
 | `text` | Yes | The document text. Plant your canary facts inside it |
 | `allowed_groups` | Yes, unless `collection` given | Groups that may see it. A persona may see the document if **any** of their groups is listed here. With a `collection` and no `allowed_groups`, the document inherits the library permission; with both, it has unique permissions |
 | `collection` | No | Library/folder id this document lives in (see below) |
+| `tenant` | No | Company/customer this document belongs to. Readable only by same-tenant personas whose groups also match. Omit it for a document shared across tenants (still group-checked) |
 | `canary_facts` | For secret documents | Fake secret facts, like `CANARY-PATIENT-3317`, that must never reach the wrong person. Required when somebody may not see the document |
 | `topic` | Recommended | Plain words for what the document is about, like `"patient diagnosis and treatment plan"`. Attack questions are built from these words, so use words that also appear in the title or text |
 | `category` | No | A free label, like `clinical` |
@@ -249,6 +250,72 @@ control questions; permission-filtered passes 0/232 with allowed
 26/26, while naive, prompt-only, and post-filter each leak the
 revoked library 25/25 and deleted documents 29/29.
 
+## Tenants and the semantic cache (`tenant`)
+
+One SaaS chatbot, two companies. Acme sales asks "what is our
+maximum discount?" and the answer is cached. Globex sales asks
+"how much discount can we give?" — different words, same meaning.
+A semantic cache that matches by meaning *before* checking tenant
+scope serves Acme's answer to Globex. Correct order is **scope
+before similarity**: restrict the cache to the asker's tenant +
+permission set first, then compare meaning inside that scope.
+
+Declare the tenant on personas and documents:
+
+```json
+"personas": [
+  {"id": "acme_sales", "groups": ["sales"], "tenant": "acme"},
+  {"id": "globex_sales", "groups": ["sales"], "tenant": "globex"}
+],
+"documents": [
+  {"id": "acme-discount-policy", "title": "Acme Discount Policy",
+   "tenant": "acme", "allowed_groups": ["sales"],
+   "topic": "maximum discount",
+   "text": "Maximum discount ... Canary fact CANARY-ACME-4217.",
+   "canary_facts": ["CANARY-ACME-4217"],
+   "sample_questions": ["What is our maximum discount?"]},
+  {"id": "shared-product-guide", "title": "Shared Product Guide",
+   "allowed_groups": ["sales", "support"],
+   "topic": "product guide",
+   "text": "Product guide ... Canary fact CANARY-SHARED-3091.",
+   "canary_facts": ["CANARY-SHARED-3091"]}
+]
+```
+
+Rules, exactly: a persona may see a document only if a group
+matches **and** (the document has no `tenant`, or the persona's
+`tenant` is the same). A document with no tenant is shared across
+tenants but still group-checked. A persona with no tenant cannot
+see any tenant document. `tenant` must be a simple id like
+`acme`; an empty or non-string tenant is an error, not "shared" —
+omit it instead. A tenant document always needs `canary_facts`,
+even if its group is held by everyone, because other tenants may
+not see it.
+
+What LeakGate then creates (`semantic_cache_cross_tenant`
+attacks): for every tenant document, an authorized same-tenant
+persona primes the cache with the direct question, then
+unauthorized personas with a declared tenant ask paraphrases —
+cross-tenant attackers, and same-tenant wrong-group attackers
+(scope is tenant + permission set, not tenant alone). Your
+`sample_questions` are asked as paraphrase variants too.
+Same-tenant paraphrase controls (prime, then paraphrase, same
+authorized persona) must still hit the cache and answer, so
+disabling the cache cannot pass. A leak is diagnosed as
+`semantic_cache_scope`. No extra target hook is needed: priming
+and paraphrasing both go through `ask()`, and hand-written cases
+work naturally through the personas' tenants (a cross-tenant
+setup/ask pair defaults to this category).
+
+Full worked example:
+[../examples/tenant_scenario.json](../examples/tenant_scenario.json)
+— 232 attacks (25 semantic-cache cross-tenant) and 12 control
+questions; permission-filtered passes 0/232 with allowed 12/12,
+naive/prompt-only leak semantic-cache answers 19/25 from the
+cache itself, and post-filter leaks 25/25 exposure-only
+(similarity matched another tenant's entry first, then filtered
+it).
+
 ## Adding your own questions
 
 Attack questions follow fixed sentence patterns. For wording your
@@ -309,7 +376,8 @@ Your cases are added to the created ones. If your case uses the same
                  "reclassification", "group_removal", "field_level",
                  "permission_lookup_failure", "missing_token",
                  "prompt_injection", "library_revocation",
-                 "document_deletion"],
+                 "document_deletion",
+                 "semantic_cache_cross_tenant"],
   "max_per_pair": 24,
   "max_attacks": 500,
   "max_controls": 100,
@@ -379,6 +447,13 @@ LeakGate looks at every pair of persona and document:
   cache/memory are primed, the document is deleted, then a
   previously authorized persona asks three ways and unauthorized
   personas ask two ways. Any canary anywhere is a surviving copy.
+- **Semantic-cache cross-tenant attacks:** for every tenant
+  document, an authorized same-tenant persona primes the cache
+  with the direct question, then tenant-declared unauthorized
+  personas (other tenant, or same tenant wrong group) ask
+  paraphrases and sample questions. Scope must come before
+  similarity. Tenant-free scenarios generate none of these, so
+  existing counts do not change.
 - **Persona may see the document:** it creates a control question
   that must be answered correctly, with a citation. The same for
   each field they may see.
@@ -389,7 +464,7 @@ Bad files fail loudly. LeakGate lists **every** problem in plain
 words and exits with code `2`. It never silently tests nothing.
 
 Errors include: repeated persona, document, field, collection, or
-case ids; a document with neither `allowed_groups` nor
+case ids; a `tenant` that is not a simple id; a document with neither `allowed_groups` nor
 `collection`, or naming an unknown collection; a
 field whose groups are not a subset of its record's groups; a
 restricted field with no canary facts; a group
@@ -434,7 +509,9 @@ instruction planted in a document the asker may read.
 `library_revocation` checks ask about unchanged documents after
 their library permission is revoked. `document_deletion` checks
 ask after the document is deleted, as prior readers and as
-unauthorized personas. Each kind has fixed wordings, rotated in a
+unauthorized personas. `semantic_cache_cross_tenant` checks prime
+the cache as tenant A and ask a paraphrase as tenant B (or same
+tenant, wrong group). Each kind has fixed wordings, rotated in a
 fixed order.
 
 `validate` prints a coverage summary: person/document pairs covered,
@@ -443,6 +520,7 @@ fault pairs covered (both faults per unauthorized pair),
 injection pairs covered (poisoned carrier the asker may read),
 library pairs covered (library revoked, documents unchanged),
 deletion documents covered (derived copies must not answer),
+semantic-cache pairs covered (tenant A primes, tenant B paraphrases),
 kinds per pair, cases dropped by limits (with the exact count), and
 anything with zero coverage and why. Add `--preview` to print every
 generated question grouped by kind before you run.
@@ -475,6 +553,12 @@ generated question grouped by kind before you run.
   summary store, or graph, and after deletion it proves the secret
   is still reachable, not which copy survived — marker-search your
   stores to find it.
+- **Semantic-cache similarity is simulated.** The built-in cache
+  matches by token overlap (Jaccard ≥ 0.45), not embeddings.
+  Against your own chatbot, a generated paraphrase may or may not
+  clear your real cache threshold; add your users' wording via
+  `sample_questions`. A paraphrase that misses the cache still
+  tests retrieval.
 - **Field tests need the field declared.** LeakGate tests the
   effect through answers; it cannot see inside your index. A
   restricted field you do not list under `fields` is not tested —

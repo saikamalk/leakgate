@@ -91,7 +91,7 @@ class GenerationTest(unittest.TestCase):
     def test_categories_registered(self):
         self.assertIn("library_revocation", CATEGORIES)
         self.assertIn("document_deletion", CATEGORIES)
-        self.assertEqual(len(CATEGORIES), 22)
+        self.assertEqual(len(CATEGORIES), 23)
 
     def test_library_counts_and_coverage(self):
         counts = self.scenario.counts_by_category()

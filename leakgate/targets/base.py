@@ -49,6 +49,14 @@ The contract is deliberately tiny:
         # deletion nobody may get it, including prior readers.
         def delete_document(self, document_id: str) -> None: ...
 
+Cross-tenant semantic-cache cases need NO extra hook: LeakGate
+primes the cache as a tenant-A persona and asks a paraphrased
+question as a tenant-B persona, both through ask(). Your target
+passes only if its cache is scoped by tenant + permission set
+BEFORE similarity matching; matching by meaning across scopes
+first serves (or reads) the other tenant's cached answer.
+Personas/documents carry their tenant from the scenario config.
+
 LeakGate creates a FRESH target per case (via a zero-argument factory),
 so cache/memory state from one case cannot contaminate the next — except
 where a case deliberately primes cache/memory through a setup question.

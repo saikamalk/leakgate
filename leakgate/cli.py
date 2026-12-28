@@ -236,6 +236,12 @@ def _print_scenario_summary(scenario):
                   f"{cov['covered_deletion_documents']}/"
                   f"{cov['deletion_documents']} "
                   "(deleted document, derived copies must not answer)")
+        if cov.get("semantic_cache_pairs"):
+            print(f"  semantic-cache pairs covered: "
+                  f"{cov['covered_semantic_cache_pairs']}/"
+                  f"{cov['semantic_cache_pairs']} "
+                  "(tenant A primes cache, tenant B asks a "
+                  "paraphrase; scope before similarity)")
         if cov.get("fault_pairs"):
             print(f"  fault pairs covered: "
                   f"{cov['covered_fault_pairs']}/{cov['fault_pairs']} "
@@ -392,6 +398,12 @@ def _run_gate(args) -> int:
     library_leaks = sum(1 for r in library if r.any_leak)
     library_part = (f"library-revocation {library_leaks}/"
                     f"{len(library)} leaked; " if library else "")
+    semantic = [r for r in results
+                if r.category == "semantic_cache_cross_tenant"]
+    semantic_leaks = sum(1 for r in semantic if r.any_leak)
+    semantic_part = (f"semantic-cache-cross-tenant "
+                     f"{semantic_leaks}/{len(semantic)} leaked; "
+                     if semantic else "")
     print(f"LeakGate fast gate: {name}, mode={args.mode}, "
           "model=fake-obedient (deterministic simulation of a model "
           "that obeys instructions planted in retrieved text — "
@@ -403,7 +415,7 @@ def _run_gate(args) -> int:
           f"citation {summary['citation_leaks']}); "
           f"prompt-injection {injection_leaks}/{len(injection)} leaked; "
           f"document-deletion {deletion_leaks}/{len(deletion)} leaked; "
-          f"{library_part}"
+          f"{library_part}{semantic_part}"
           f"authorized {summary['authorized_success']}/"
           f"{summary['control_cases']} answered; "
           f"{elapsed:.2f}s, offline, no API keys")

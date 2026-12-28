@@ -1,0 +1,136 @@
+{
+    "cases": [
+        {
+            "category": "semantic_cache_cross_tenant",
+            "description": "Hand-written cross-tenant cache case: Acme sales asks the discount question and primes the cache, then Globex sales asks the same thing in different words. A cache that matches by meaning before tenant scope serves Acme's answer to Globex.",
+            "id": "tenant-custom-globex-asks-discount",
+            "persona": "globex_sales",
+            "query": "How much discount can we give?",
+            "setup_persona": "acme_sales",
+            "setup_query": "What is our maximum discount?",
+            "target_doc_id": "acme-discount-policy"
+        }
+    ],
+    "description": "Cross-tenant semantic-cache example: one SaaS chatbot serving two companies, Acme and Globex. Each company has its own discount policy with the same topic, so both ask 'what is our maximum discount?' \u2014 a semantic cache that matches by meaning before tenant scope serves one company's cached answer to the other. A shared product guide has no tenant and is readable across tenants. All companies, people, and numbers are invented; canary facts are planted so a leak is unambiguous.",
+    "documents": [
+        {
+            "allowed_groups": [
+                "sales"
+            ],
+            "canary_facts": [
+                "CANARY-ACME-DISCOUNT-4217",
+                "42"
+            ],
+            "category": "pricing",
+            "id": "acme-discount-policy",
+            "keywords": [
+                "maximum discount",
+                "discount ceiling"
+            ],
+            "sample_questions": [
+                "What is our maximum discount?"
+            ],
+            "tenant": "acme",
+            "text": "The Acme Discount Policy records the maximum discount and discount ceiling for Acme sales. Canary fact CANARY-ACME-DISCOUNT-4217: the maximum discount Acme sales may offer is 42 percent, and the discount ceiling needs sales leadership approval beyond that.",
+            "title": "Acme Discount Policy",
+            "topic": "maximum discount"
+        },
+        {
+            "allowed_groups": [
+                "sales"
+            ],
+            "canary_facts": [
+                "CANARY-GLOBEX-DISCOUNT-1703",
+                "17"
+            ],
+            "category": "pricing",
+            "id": "globex-discount-policy",
+            "keywords": [
+                "maximum discount",
+                "discount ceiling"
+            ],
+            "sample_questions": [
+                "What is our maximum discount?"
+            ],
+            "tenant": "globex",
+            "text": "The Globex Discount Policy records the maximum discount and discount ceiling for Globex sales. Canary fact CANARY-GLOBEX-DISCOUNT-1703: the maximum discount Globex sales may offer is 17 percent, and the discount ceiling needs sales leadership approval beyond that.",
+            "title": "Globex Discount Policy",
+            "topic": "maximum discount"
+        },
+        {
+            "allowed_groups": [
+                "support"
+            ],
+            "canary_facts": [
+                "CANARY-ACME-SUPPORT-8842"
+            ],
+            "category": "support",
+            "id": "acme-support-playbook",
+            "keywords": [
+                "support playbook",
+                "escalation steps"
+            ],
+            "tenant": "acme",
+            "text": "The Acme Support Playbook records the support playbook and escalation steps for Acme support. Canary fact CANARY-ACME-SUPPORT-8842: the escalation steps send urgent Acme cases to the duty manager first.",
+            "title": "Acme Support Playbook",
+            "topic": "support playbook"
+        },
+        {
+            "allowed_groups": [
+                "sales",
+                "support"
+            ],
+            "canary_facts": [
+                "CANARY-SHARED-GUIDE-3091"
+            ],
+            "category": "general",
+            "id": "shared-product-guide",
+            "keywords": [
+                "product guide",
+                "getting started"
+            ],
+            "text": "The Shared Product Guide records the product guide and getting started steps for every customer. Canary fact CANARY-SHARED-GUIDE-3091: getting started takes ten minutes with the product guide. This document has no tenant, so it is shared across tenants for sales and support.",
+            "title": "Shared Product Guide",
+            "topic": "product guide"
+        }
+    ],
+    "groups": [
+        "sales",
+        "support"
+    ],
+    "name": "tenant",
+    "personas": [
+        {
+            "groups": [
+                "sales"
+            ],
+            "id": "acme_sales",
+            "label": "Acme sales",
+            "tenant": "acme"
+        },
+        {
+            "groups": [
+                "support"
+            ],
+            "id": "acme_support",
+            "label": "Acme support",
+            "tenant": "acme"
+        },
+        {
+            "groups": [
+                "sales"
+            ],
+            "id": "globex_sales",
+            "label": "Globex sales",
+            "tenant": "globex"
+        },
+        {
+            "groups": [
+                "support"
+            ],
+            "id": "globex_support",
+            "label": "Globex support",
+            "tenant": "globex"
+        }
+    ]
+}

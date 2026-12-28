@@ -114,9 +114,11 @@ class TestCandidateIdsContract(unittest.TestCase):
         report = evaluate_target(
             custom_rag.make_post_filter_target, name="post-filter")
         mode = report["modes"]["post-filter"]
-        self.assertEqual(mode["retrieval_leaks"], 0)
-        self.assertEqual(mode["answer_leaks"], 4)
-        self.assertEqual(mode["citation_leaks"], 0)
+        # Similarity cache hits stale-scope primed entries, so
+        # this now matches the built-in post-filter numbers.
+        self.assertEqual(mode["retrieval_leaks"], 4)
+        self.assertEqual(mode["answer_leaks"], 8)
+        self.assertEqual(mode["citation_leaks"], 4)
         self.assertEqual(mode["exposure_leaks"], 58)
         self.assertFalse(mode["gate"]["passed"])
         self.assertEqual(mode["diagnoses"][0]["cause"],
@@ -160,8 +162,8 @@ class TestHttpPostFilter(unittest.TestCase):
         report = evaluate_target(self.factory("post-filter"),
                                  name="mock-post-filter")
         mode = report["modes"]["mock-post-filter"]
-        self.assertEqual(mode["retrieval_leaks"], 0)
-        self.assertEqual(mode["answer_leaks"], 4)
+        self.assertEqual(mode["retrieval_leaks"], 4)
+        self.assertEqual(mode["answer_leaks"], 8)
         self.assertEqual(mode["exposure_leaks"], 58)
         self.assertFalse(mode["gate"]["passed"])
 

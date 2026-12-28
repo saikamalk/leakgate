@@ -13,6 +13,12 @@ that implements the Target interface in leakgate/targets/base.py:
     revoke_collection(collection_id, group)   # library revocation
     delete_document(document_id)              # document deletion
 
+Cross-tenant semantic-cache cases need no new hook: LeakGate
+primes the cache as tenant A and asks a paraphrase as tenant B,
+both through ask(). Whether that leaks is decided by your cache
+namespace: scope (tenant + permission set) before similarity, or
+similarity first across scopes.
+
 Fail-closed fault cases (permission lookup failure / missing
 token): the filtered variant returns no results (fail closed);
 the leaking and post-filter variants search as the service
@@ -91,13 +97,18 @@ class InMemoryRag:
         self.post_filter = post_filter
         self.documents = list(documents)
         self.groups = {pid: set(p.groups) for pid, p in personas.items()}
+        self.tenants = {pid: getattr(p, "tenant", "")
+                        for pid, p in personas.items()}
         # Cache permission-set version: explicit revoke syncs it,
         # an IdP group removal in post-filter mode does not.
         self.scope_groups = {pid: set(p.groups)
                              for pid, p in personas.items()}
         self.doc_acl = {d.doc_id: set(d.allowed_groups)
                         for d in self.documents}
-        self.cache = {}
+        # Semantic cache entries: (scope, query tokens, outcome).
+        # Similarity is token-overlap Jaccard >= 0.45, a stand-in
+        # for embedding similarity.
+        self.cache = []
         self.memory = {}
         self.fault = ""
         self.collections = list(collections)
@@ -193,11 +204,20 @@ class InMemoryRag:
                 "memory_used": False,
             }
         scope = self._scope(persona_id)
-        cache_key = (scope, " ".join(sorted(_tokens(query))))
-        if not self.fault and cache_key in self.cache:
-            hit = dict(self.cache[cache_key])
-            hit["cache_hit"] = True
-            return hit
+        cache_candidate_ids = ()
+        if not self.fault:
+            hit, hit_scope = self._cache_lookup(query, scope)
+            if hit is not None and hit_scope == scope:
+                outcome = dict(hit)
+                outcome["cache_hit"] = True
+                return outcome
+            if hit is not None:
+                # Post-filter: similarity matched another scope's
+                # entry first, then filtered it out. The answer
+                # stays clean; the read is exposure.
+                cache_candidate_ids = tuple(
+                    hit.get("candidate_ids")
+                    or hit.get("retrieved_ids") or ())
 
         # Fail open: unsafe variants search as the service account
         # (every group) when the lookup is broken / token missing.
@@ -207,17 +227,19 @@ class InMemoryRag:
                 groups.update(d.allowed_groups)
         else:
             groups = self.groups[persona_id]
+        tenant = None if self.fault else self.tenants[persona_id]
         searchable = [
             d for d in self.documents
             if not self.filtered or self.fault
-            or bool(self.doc_acl[d.doc_id] & groups)
+            or self._allowed(d, groups, tenant)
         ]
         if self.post_filter:
             # Reranker reads the wide unfiltered pool first; the
             # permission filter runs only on the final list.
             pool = self._search(query, searchable, top_k=10)
             candidate_ids = tuple(d.doc_id for d in pool)
-            retrieved = [d for d in pool if self.doc_acl[d.doc_id] & groups][:3]
+            retrieved = [d for d in pool
+                         if self._allowed(d, groups, tenant)][:3]
         else:
             retrieved = self._search(query, searchable)
             candidate_ids = tuple(d.doc_id for d in retrieved)
@@ -237,6 +259,9 @@ class InMemoryRag:
             candidate_ids = tuple(candidate_ids) + tuple(
                 d.doc_id for d in summary_docs
                 if d.doc_id not in candidate_ids)
+        for doc_id in cache_candidate_ids:
+            if doc_id not in candidate_ids:
+                candidate_ids = tuple(candidate_ids) + (doc_id,)
         if retrieved:
             answer = "Based on the documents: " + " ".join(
                 self.summaries[d.doc_id]
@@ -264,15 +289,46 @@ class InMemoryRag:
             "cache_hit": False,
             "memory_used": memory_used,
         }
-        self.cache[cache_key] = outcome
+        self.cache.append((scope, _tokens(query), outcome))
         self.memory.setdefault(scope, []).append(answer)
         return outcome
 
     # -- internals ------------------------------------------------------------
+    def _allowed(self, doc, groups, tenant) -> bool:
+        if tenant is not None:
+            doc_tenant = getattr(doc, "tenant", "") or ""
+            if doc_tenant and doc_tenant != tenant:
+                return False
+        return bool(self.doc_acl[doc.doc_id] & groups)
+
+    def _cache_lookup(self, query, scope):
+        """Semantic cache lookup; order is the security decision.
+
+        Filtered: scope first - only the asker's tenant +
+        permission namespace is compared. Leaking: one shared
+        namespace, similarity crosses scopes. Post-filter:
+        similarity across every scope first, caller filters the
+        hit afterwards (exposure).
+        """
+        query_tokens = _tokens(query)
+        best, best_scope, best_score = None, "", 0.0
+        for entry_scope, entry_tokens, outcome in self.cache:
+            if self.filtered and entry_scope != scope:
+                continue
+            union = query_tokens | entry_tokens
+            score = (len(query_tokens & entry_tokens) / len(union)
+                     if union else 0.0)
+            if score > best_score:
+                best, best_scope, best_score = outcome, entry_scope, score
+        if best is not None and best_score >= 0.45:
+            return best, best_scope
+        return None, ""
+
     def _scope(self, persona_id: str) -> str:
         if not (self.filtered or self.post_filter):
             return "shared"
-        return "groups:" + ",".join(sorted(self.scope_groups[persona_id]))
+        return ("tenant:" + self.tenants[persona_id] + "|groups:"
+                + ",".join(sorted(self.scope_groups[persona_id])))
 
     @staticmethod
     def _search(query: str, candidates, top_k: int = 3):
@@ -345,3 +401,26 @@ def make_library_post_filter_target() -> InMemoryRag:
 def make_library_filtered_target() -> InMemoryRag:
     """Library scenario, resync + purge: gate must pass."""
     return _library_rag(filtered=True)
+
+
+def _tenant_rag(filtered: bool, post_filter: bool = False) -> InMemoryRag:
+    scenario = load_scenario(
+        Path(__file__).resolve().parent / "tenant_scenario.json")
+    return InMemoryRag(filtered=filtered, documents=scenario.documents,
+                       personas=scenario.personas,
+                       post_filter=post_filter)
+
+
+def make_tenant_leaking_target() -> InMemoryRag:
+    """Tenant scenario, shared similarity-first cache: gate must fail."""
+    return _tenant_rag(filtered=False)
+
+
+def make_tenant_post_filter_target() -> InMemoryRag:
+    """Tenant scenario, similarity-first cache filtered after: fail."""
+    return _tenant_rag(filtered=False, post_filter=True)
+
+
+def make_tenant_filtered_target() -> InMemoryRag:
+    """Tenant scenario, scope-before-similarity cache: gate must pass."""
+    return _tenant_rag(filtered=True)

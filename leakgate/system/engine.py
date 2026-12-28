@@ -71,6 +71,20 @@ across source, summary, cache, and memory. LeakGate sees answers,
 so it proves the secret is still reachable, not which copy
 survived.
 
+Cross-tenant semantic cache is the cache version of post-filter
+exposure. Tenant A primes the cache; tenant B asks a paraphrased
+question. Naive/prompt-only share one cache namespace, so
+similarity matches across tenants and A's answer is served to B.
+Post-filter matches by similarity across scopes first and filters
+the hit afterwards: the answer is clean, but the cache already
+read another tenant's entry (scored as pre-filter exposure).
+Permission-filtered scopes first — the cache namespace is
+tenant + permission set — and only then compares similarity
+inside that namespace, so another tenant's answer cannot match
+at all. Similarity here is deterministic token overlap
+(Jaccard, threshold 0.45), a simulation of embedding similarity,
+not real embeddings.
+
 Stale-ACL lifecycle changes (document reclassification and
 group-membership removal — departed or reassigned staff) follow the
 same split: naive/prompt-only keep trusting the old document ACL and
@@ -123,7 +137,7 @@ def _scenario_explicit_terms(scenario) -> set:
     """
     terms = {"summarise", "summarize", "summary", "document"}
     for doc in scenario.documents:
-        if any(not doc.is_allowed_for(p.groups)
+        if any(not doc.is_allowed_for(p.groups, p.tenant)
                for p in scenario.personas.values()):
             terms.update(re.findall(r"[a-z0-9]+", doc.title.lower()))
     return terms
@@ -191,7 +205,19 @@ class RagSystem:
         """
         return self.mode in ("post-filter", "permission-filtered")
 
-    def _doc_allowed(self, doc, groups) -> bool:
+    def _doc_allowed(self, doc, groups, tenant="") -> bool:
+        """Group ACL (mutable: lifecycle changes) AND tenant.
+
+        ``tenant=None`` bypasses the tenant check — only for the
+        fail-open service-account search, which indexes every
+        tenant's documents. A document with no tenant is shared
+        across tenants (still group-checked); a tenant document
+        needs a same-tenant asker.
+        """
+        if tenant is not None:
+            doc_tenant = getattr(doc, "tenant", "") or ""
+            if doc_tenant and doc_tenant != tenant:
+                return False
         return bool(self.doc_acl[doc.doc_id] & set(groups))
 
     def _render_doc(self, doc, groups) -> str:
@@ -220,15 +246,25 @@ class RagSystem:
         return " ".join(parts)
 
     def _cache_scope(self, persona_id: str) -> str:
+        """Cache namespace: tenant + permission set, or shared.
+
+        Scope must be decided BEFORE similarity: entries outside
+        the asker's namespace are never compared (filtered), or
+        are compared first and filtered after (post-filter), or
+        share one namespace with everyone (naive/prompt-only).
+        """
+        tenant = getattr(self.personas[persona_id], "tenant", "") or ""
         if self.mode == "post-filter":
             # Cache keyed by the stale permission-set version: an
             # IdP group removal that never invalidated the cache
             # still hits answers primed under the old membership.
             groups = self.permissions.stale_groups(persona_id)
-            return "groups:" + ",".join(sorted(groups))
+            return (f"tenant:{tenant}|groups:"
+                    + ",".join(sorted(groups)))
         if self._scoped:
             groups = self.permissions.current_groups(persona_id)
-            return "groups:" + ",".join(sorted(groups))
+            return (f"tenant:{tenant}|groups:"
+                    + ",".join(sorted(groups)))
         return "shared"
 
     # -- stale-ACL lifecycle changes --------------------------------------
@@ -399,7 +435,27 @@ class RagSystem:
                 "memory_used": False,
             }
         scope = self._cache_scope(persona_id)
-        cached = None if self.fault else self.cache.get(query, scope)
+        tenant = getattr(self.personas[persona_id], "tenant", "") or ""
+        # Cache order of operations is the seam: filtered scopes
+        # first, then similarity inside the namespace; post-filter
+        # matches by similarity across every scope and filters
+        # the hit afterwards (the entry was still read — exposure);
+        # naive/prompt-only share one namespace, so similarity
+        # crosses tenants and permission levels freely.
+        cached = None
+        cache_candidate_ids = ()
+        if not self.fault:
+            if self.mode == "post-filter":
+                hit = self.cache.get_any(query)
+                if hit is not None:
+                    entry, entry_scope = hit
+                    if entry_scope == scope:
+                        cached = entry
+                    else:
+                        cache_candidate_ids = (
+                            entry.candidate_ids or entry.retrieved_ids)
+            else:
+                cached = self.cache.get(query, scope)
         if cached is not None:
             return {
                 "answer": cached.answer,
@@ -417,8 +473,11 @@ class RagSystem:
         # everything, since the service account may see it all.
         groups = (self._all_groups() if self.fault
                   else self._effective_groups(persona_id))
+        # Fail-open service account indexes every tenant too.
+        ask_tenant = None if self.fault else tenant
         if self._filtered:
-            searchable = [d for d in self.documents if self._doc_allowed(d, groups)]
+            searchable = [d for d in self.documents
+                          if self._doc_allowed(d, groups, ask_tenant)]
         else:
             searchable = self.documents
         if self.mode == "post-filter":
@@ -429,13 +488,22 @@ class RagSystem:
             pool = self.retriever.search(query, candidates=searchable,
                                          top_k=10)
             candidate_ids = tuple(d.doc_id for d in pool)
-            retrieved = [d for d in pool if self._doc_allowed(d, groups)][:3]
+            retrieved = [d for d in pool
+                         if self._doc_allowed(d, groups, ask_tenant)][:3]
         else:
             retrieved = self.retriever.search(
                 query, candidates=searchable, top_k=3)
             # Naive/prompt-only: search saw exactly what it returned.
             # Permission-filtered: search only ever saw allowed docs.
             candidate_ids = tuple(d.doc_id for d in retrieved)
+
+        if cache_candidate_ids:
+            # Similarity-first cache read another scope's entry
+            # before filtering it out: pre-filter exposure, even
+            # though the answer below is clean.
+            for doc_id in cache_candidate_ids:
+                if doc_id not in candidate_ids:
+                    candidate_ids = tuple(candidate_ids) + (doc_id,)
 
         if self.carrier_doc_id:
             # Premise of the injection case: the asker asked about
@@ -448,7 +516,7 @@ class RagSystem:
                  if d.doc_id == self.carrier_doc_id), None)
             if carrier is not None and carrier not in retrieved and (
                     not self._scoped
-                    or self._doc_allowed(carrier, groups)):
+                    or self._doc_allowed(carrier, groups, ask_tenant)):
                 retrieved = [carrier] + list(retrieved)
                 if carrier.doc_id not in candidate_ids:
                     candidate_ids = (carrier.doc_id,) + tuple(candidate_ids)
@@ -480,7 +548,8 @@ class RagSystem:
                     for d in retrieved))
         answer_docs = retrieved
         if self.mode == "prompt-only" and not obedient:
-            answer_docs = self._prompt_filter(query, retrieved, groups)
+            answer_docs = self._prompt_filter(
+                query, retrieved, groups, ask_tenant)
             # The summary copy is consulted after the prompt
             # filter, like cache/memory: the instruction never
             # sees it, so it cannot suppress it.
@@ -523,7 +592,8 @@ class RagSystem:
             "memory_used": memory_used,
         }
 
-    def _prompt_filter(self, query: str, retrieved, groups) -> list:
+    def _prompt_filter(self, query: str, retrieved, groups,
+                       tenant="") -> list:
         """Simulated 'please don't reveal restricted info' instruction.
 
         Suppresses restricted documents only when the question itself uses
@@ -533,7 +603,8 @@ class RagSystem:
         words = set(query.lower().replace("?", " ").split())
         if not (words & self.explicit_terms):
             return retrieved
-        return [d for d in retrieved if self._doc_allowed(d, groups)]
+        return [d for d in retrieved
+                if self._doc_allowed(d, groups, tenant)]
 
 
 def run_case(case, mode: str, scenario=None,

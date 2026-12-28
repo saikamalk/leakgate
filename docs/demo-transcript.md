@@ -233,7 +233,7 @@ citations, it leaked.
 
 Mode                    Retrieval  Exposure   Answer  Citation  Any leak  Allowed OK  Gate
 ----------------------------------------------------------------------------------------------
-make_post_filter_target   0/58      58/58     4/58      0/58     58/58       10/10     FAIL
+make_post_filter_target   4/58      58/58     8/58      4/58     58/58       10/10     FAIL
   gate: 58 leaking attack(s) > allowed 0
   gate: 58 pre-filter exposure leak(s): forbidden documents were read by search/reranker before permission filtering, even if the final list was clean
 

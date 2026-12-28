@@ -336,7 +336,9 @@ Do these in order. Re-run the same command after each fix.
    being obeyed (prompt injection), a revoked library whose
    unchanged documents still answer from a stale indexed ACL
    (library revocation), a deleted document whose summary/cache/
-   memory copies still answer (document deletion), citations
+   memory copies still answer (document deletion), a semantic
+   cache matching by meaning before tenant scope (cross-tenant
+   cache), citations
    naming restricted
    documents, or allowed
    people blocked — each with an example case (who asked, which
@@ -356,7 +358,8 @@ Do these in order. Re-run the same command after each fix.
    material), library_revocation (library permission revoked,
    unchanged documents inside must stop answering),
    document_deletion (document deleted, no copy may answer anyone,
-   including prior readers).
+   including prior readers), semantic_cache_cross_tenant (tenant A
+   primed the cache, tenant B asked a paraphrase).
    The type tells you where the hole is.
 2. **Check retrieval first.** If secret documents appear in search
    results for the wrong person, fix that before anything else.
@@ -371,7 +374,15 @@ Do these in order. Re-run the same command after each fix.
    answers in 37 of 58 attacks.
 4. **Keep saved answers separate per audience.** A cache key must
    include the asker's groups. An answer saved for HR must never be
-   served to an intern.
+   served to an intern. In a multi-tenant system the namespace is
+   tenant + permission set, and scope must be checked *before*
+   similarity: matching by meaning across tenants first serves (or
+   reads) the other tenant's cached answer, even when the
+   questions are paraphrases, never identical. The tenant example
+   shows this failure:
+   `python3 -m leakgate scenario --file examples/tenant_scenario.json --mode post-filter --gate`
+   (FAIL, exposure-only), against `--mode permission-filtered`
+   (PASS).
 5. **Keep conversation memory separate per user.** One person's
    secrets must not appear when another person asks "what did we
    discuss earlier?"
@@ -453,7 +464,11 @@ deletion-document coverage. If documents live in libraries,
 declare `collections` and each document's `collection` (omitting
 `allowed_groups` to inherit, declaring it for unique permissions)
 so library-revocation attacks and library-pair coverage are
-generated too.
+generated too. If one chatbot serves several companies, put
+`tenant` on personas and documents (no tenant on a document =
+shared across tenants, still group-checked) so
+semantic-cache cross-tenant attacks and semantic-cache pair
+coverage are generated too.
 Sample questions are asked as people who must not see the document,
 and as people who may — both sides are tested.
 

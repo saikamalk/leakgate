@@ -254,7 +254,7 @@ class TestTargetHooks(unittest.TestCase):
         mode = post["modes"]["post"]
         self.assertEqual(
             (mode["retrieval_leaks"], mode["exposure_leaks"],
-             mode["answer_leaks"], mode["any_leaks"]), (0, 58, 4, 58))
+             mode["answer_leaks"], mode["any_leaks"]), (4, 58, 8, 58))
         leaking = evaluate_target(
             custom_rag.make_leaking_target, name="leaking")
         self.assertEqual(leaking["modes"]["leaking"]["any_leaks"], 56)

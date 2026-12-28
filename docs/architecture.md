@@ -129,3 +129,23 @@ target without either hook fails with a clear error, never a
 silent skip. Diagnosis groups these as `stale_container_acl` and
 `deleted_content_survives`; LeakGate proves the secret is still
 reachable, not which copy survived.
+
+Cross-tenant semantic-cache cases (`semantic_cache_cross_tenant`)
+need no case fields beyond the usual setup priming: tenant lives
+on `Persona.tenant` and `Document.tenant` in `core/models.py`.
+A document is readable only if a group matches and (the document
+has no tenant, or the persona's tenant is the same); no tenant on
+a document means shared across tenants, still group-checked.
+Generation (`scenarios/generate.py`) primes the cache as an
+authorized same-tenant persona and attacks with paraphrases as
+cross-tenant and same-tenant wrong-group personas, only where
+tenants are declared, so tenant-free scenarios keep their counts.
+The built-in cache (`SemanticCache` in `system/components.py`)
+matches by deterministic token overlap (Jaccard ≥ 0.45, a
+simulation of embedding similarity): permission-filtered scopes
+first (namespace = tenant + permission set, `get`), post-filter
+matches by similarity across scopes first and filters the hit
+afterwards (`get_any`, scored as exposure), and naive/prompt-only
+share one namespace. Against an external target these are
+ordinary prime-then-paraphrase `ask()` calls — no new hook — and
+diagnosis groups them as `semantic_cache_scope`.

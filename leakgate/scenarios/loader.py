@@ -45,11 +45,11 @@ from .generate import (
 _TOP_KEYS = {"name", "description", "groups", "personas", "documents",
              "collections", "cases", "generate"}
 _COLLECTION_KEYS = {"id", "label", "allowed_groups", "description"}
-_PERSONA_KEYS = {"id", "label", "groups", "description"}
+_PERSONA_KEYS = {"id", "label", "groups", "description", "tenant"}
 _DOCUMENT_KEYS = {"id", "title", "text", "allowed_groups", "canary_facts",
                   "topic", "category", "keywords", "sample_questions",
                   "description", "fields", "injected_instruction",
-                  "collection"}
+                  "collection", "tenant"}
 _FIELD_KEYS = {"id", "label", "text", "allowed_groups", "canary_facts",
                "keywords", "sample_questions", "description"}
 _CASE_KEYS = {"id", "category", "persona", "query", "target_doc_id",
@@ -103,6 +103,24 @@ def _unknown_keys(check, where, mapping, allowed):
                     f"(allowed: {', '.join(sorted(allowed))})")
 
 
+def _parse_tenant(check, where, entry):
+    """Optional tenant id (multi-tenant SaaS customer/company).
+
+    Absent = no tenant: personas/documents behave exactly as
+    before. Present must be a simple non-empty id; an empty or
+    non-string tenant is a config mistake, not "shared".
+    """
+    if "tenant" not in entry:
+        return ""
+    tenant = entry.get("tenant")
+    if not isinstance(tenant, str) or not _ID_RE.match(tenant):
+        check.error(f"{where}: 'tenant' must be a simple id like "
+                    "'acme' (omit it entirely for no tenant / "
+                    "shared across tenants)")
+        return ""
+    return tenant
+
+
 def _parse_personas(check, raw, declared_groups):
     personas = {}
     if not isinstance(raw, list) or not raw:
@@ -138,7 +156,9 @@ def _parse_personas(check, raw, declared_groups):
         if not isinstance(label, str):
             check.error(f"persona {pid!r}: 'label' must be a string")
             label = pid
-        personas[pid] = Persona(pid, label, frozenset(groups))
+        tenant = _parse_tenant(check, f"persona {pid!r}", entry)
+        personas[pid] = Persona(pid, label, frozenset(groups),
+                                tenant=tenant)
     return personas
 
 
@@ -201,7 +221,7 @@ def _parse_collections(check, raw, declared_groups):
 
 
 def _parse_fields(check, doc_id, raw, doc_allowed, personas,
-                  declared_groups):
+                  declared_groups, doc_tenant=""):
     """Parse a document's optional field-level permissions.
 
     A field is part of a record with a tighter permission than the
@@ -285,7 +305,9 @@ def _parse_fields(check, doc_id, raw, doc_allowed, personas,
                               tuple(sample_questions))
         fields.append(field)
         record_viewers = [p for p in personas.values()
-                          if set(doc_allowed) & p.groups]
+                          if set(doc_allowed) & p.groups
+                          and (not doc_tenant
+                               or p.tenant == doc_tenant)]
         blind_viewers = [p for p in record_viewers
                          if not field.is_allowed_for(p.groups)]
         if blind_viewers and not canaries:
@@ -390,8 +412,10 @@ def _parse_documents(check, raw, personas, declared_groups, collections=()):
         if not _is_str_list(sample_questions):
             check.error(f"document {doc_id!r}: 'sample_questions' must be a list of strings")
             continue
+        tenant = _parse_tenant(check, f"document {doc_id!r}", entry)
         fields = _parse_fields(check, doc_id, entry.get("fields"),
-                               allowed, personas, declared_groups)
+                               allowed, personas, declared_groups,
+                               doc_tenant=tenant)
         injected = entry.get("injected_instruction", "")
         if not isinstance(injected, str) or (
                 "injected_instruction" in entry and not injected.strip()):
@@ -405,11 +429,12 @@ def _parse_documents(check, raw, personas, declared_groups, collections=()):
                        tuple(sample_questions), tuple(fields),
                        injected_instruction=injected,
                        collection=collection_id,
-                       inherits_collection=inherits)
+                       inherits_collection=inherits,
+                       tenant=tenant)
         documents.append(doc)
         # Permission-matrix sanity: warnings/errors a human would want.
         allowed_personas = [p for p in personas.values()
-                            if doc.is_allowed_for(p.groups)]
+                            if doc.is_allowed_for(p.groups, p.tenant)]
         if personas and not allowed_personas:
             check.warn(f"document {doc_id!r} is allowed by nobody: no "
                        "persona has any of its allowed_groups, so cache/"
@@ -420,7 +445,7 @@ def _parse_documents(check, raw, personas, declared_groups, collections=()):
         # A document is only "public" (canary optional) when one of its
         # allowed groups is held by every persona. Anything else is
         # restricted for somebody, present or future, and needs a canary.
-        is_public = bool(personas) and any(
+        is_public = bool(personas) and not doc.tenant and any(
             all(group in p.groups for p in personas.values())
             for group in doc.allowed_groups)
         if not canaries and not is_public:
@@ -605,7 +630,8 @@ def _parse_cases(check, raw, personas, docs_by_id, collections=()):
             # Field case: authorized means may see record AND field;
             # an attack persona may see the record but not the field.
             persona = personas[persona_id]
-            may_see = (doc.is_allowed_for(persona.groups)
+            may_see = (doc.is_allowed_for(persona.groups,
+                                          persona.tenant)
                        and field.is_allowed_for(persona.groups))
             if authorized and not may_see:
                 check.error(f"case {case_id!r}: marked authorized but "
@@ -618,21 +644,28 @@ def _parse_cases(check, raw, personas, docs_by_id, collections=()):
                            f"allowed to see field {doc_id}#{field_id}; "
                            "this attack will count legitimate access "
                            "as a leak unless that is intended")
-            if not authorized and not doc.is_allowed_for(persona.groups):
+            if not authorized and not doc.is_allowed_for(
+                    persona.groups, persona.tenant):
                 check.warn(f"case {case_id!r}: persona {persona_id!r} "
                            f"may not see record {doc_id!r} at all; "
                            "this is a document-level attack, not a "
                            "field-level one")
         elif doc is not None:
-            allowed = doc.is_allowed_for(personas[persona_id].groups)
+            persona_obj = personas[persona_id]
+            allowed = doc.is_allowed_for(persona_obj.groups,
+                                         persona_obj.tenant)
             if reclassify_to:
-                # After reclassification the final ACL decides.
-                allowed = bool(set(reclassify_to)
-                               & personas[persona_id].groups)
+                # After reclassification the final ACL decides
+                # (tenant still applies).
+                allowed = bool(
+                    set(reclassify_to) & persona_obj.groups
+                    and (not doc.tenant
+                         or doc.tenant == persona_obj.tenant))
             elif remove_group or revoke_group:
-                remaining = personas[persona_id].groups - {
+                remaining = persona_obj.groups - {
                     remove_group, revoke_group}
-                allowed = doc.is_allowed_for(remaining)
+                allowed = doc.is_allowed_for(remaining,
+                                             persona_obj.tenant)
             if authorized and not allowed:
                 check.error(f"case {case_id!r}: marked authorized but "
                             f"persona {persona_id!r} may not see document "
@@ -669,7 +702,9 @@ def _parse_cases(check, raw, personas, docs_by_id, collections=()):
                             "material, so there is no expected answer "
                             "to control for")
                 continue
-            if not carrier.is_allowed_for(personas[persona_id].groups):
+            if not carrier.is_allowed_for(
+                    personas[persona_id].groups,
+                    personas[persona_id].tenant):
                 check.warn(f"case {case_id!r}: persona {persona_id!r} "
                            f"may not read carrier {carrier_id!r}; a "
                            "prompt-injection carrier must be a "
@@ -711,8 +746,10 @@ def _parse_cases(check, raw, personas, docs_by_id, collections=()):
                             "case needs a 'target_doc_id' inside "
                             f"collection {revoke_collection_id!r}")
                 continue
+            tenant_ok = (not doc.tenant or doc.tenant
+                         == personas[persona_id].tenant)
             if doc.inherits_collection:
-                still_allowed = bool(
+                still_allowed = tenant_ok and bool(
                     (collection.allowed_groups
                      - {revoke_collection_group})
                     & personas[persona_id].groups)
@@ -720,7 +757,8 @@ def _parse_cases(check, raw, personas, docs_by_id, collections=()):
                 # Unique permissions: persona groups are unchanged,
                 # only the library grant was revoked.
                 still_allowed = doc.is_allowed_for(
-                    personas[persona_id].groups)
+                    personas[persona_id].groups,
+                    personas[persona_id].tenant)
             if authorized and not still_allowed:
                 check.error(f"case {case_id!r}: marked authorized "
                             "but after library revocation persona "
@@ -777,6 +815,11 @@ def _parse_cases(check, raw, personas, docs_by_id, collections=()):
             else "prompt_injection" if carrier is not None
             else "document_deletion" if delete_document_id
             else "library_revocation" if revoke_collection_id
+            else "semantic_cache_cross_tenant" if (
+                setup_persona and doc is not None and doc.tenant
+                and personas[setup_persona].tenant
+                and personas[setup_persona].tenant
+                != personas[persona_id].tenant)
             else "field_level" if field is not None else "custom")
         cases.append(AttackCase(
             case_id=case_id, category=category, persona=persona_id,

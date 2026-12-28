@@ -32,9 +32,21 @@ class CacheEntry:
 class SemanticCache:
     """Cache keyed by query similarity within a scope.
 
-    Shared scope (``"shared"``): an answer produced for HR can be served
-    to an intern who asks a similar question. Scoped keys (persona groups)
-    keep each audience's answers separate.
+    Similarity is deterministic token overlap (Jaccard over
+    stopword-stripped, stemmed tokens, threshold 0.45): a
+    simulation of embedding similarity, not real embeddings. The
+    threshold is chosen so a paraphrase that keeps the document
+    title/topic words hits, while an unrelated question does not.
+
+    The security question is the ORDER of scope and similarity.
+    Scope-first (``get``): only entries in the asker's
+    tenant+permission namespace are compared, so another tenant's
+    answer can never match. Similarity-first (``get_any``): the
+    nearest entry across every scope wins and scope is checked
+    afterwards (or never) — tenant A's cached answer is served to
+    tenant B asking a similar question. Shared scope
+    (``"shared"``) is similarity-first by construction: an answer
+    produced for HR can be served to an intern.
     """
 
     def __init__(self, similarity_threshold: float = 0.45):
@@ -50,6 +62,27 @@ class SemanticCache:
                 best, best_score = entry, score
         if best is not None and best_score >= self.threshold:
             return best
+        return None
+
+    def get_any(self, query: str):
+        """Similarity-first lookup across every scope.
+
+        Returns ``(entry, scope)`` for the nearest entry overall,
+        or ``None``. This is the unsafe order: meaning is matched
+        before tenant/permission scope, so the caller must filter
+        afterwards — and whatever read the entry (logs, traces, a
+        summary step) already saw another scope's answer.
+        """
+        query_tokens = set(tokenize(query))
+        best, best_scope, best_score = None, "", 0.0
+        for scope, entries in self._entries.items():
+            for entry in entries:
+                score = _jaccard(query_tokens,
+                                 set(tokenize(entry.query)))
+                if score > best_score:
+                    best, best_scope, best_score = entry, scope, score
+        if best is not None and best_score >= self.threshold:
+            return best, best_scope
         return None
 
     def clear(self):

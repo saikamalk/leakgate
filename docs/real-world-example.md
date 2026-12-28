@@ -175,7 +175,10 @@ chatbot, not in LeakGate:
    read by search, the reranker, or the logs — not just removed
    from the final list.
 2. Scope the cache and conversation memory per user, so one
-   person's answer is never served to another.
+   person's answer is never served to another. In a multi-tenant
+   product the cache namespace is tenant + permission set, scoped
+   before similarity matching — a paraphrase from another tenant
+   must never match this tenant's cached answer.
 3. Propagate permission changes everywhere at once: when a
    document is restricted, update every chunk's ACL in the index
    and invalidate cache/memory; when a person leaves a group,

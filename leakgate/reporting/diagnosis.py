@@ -98,6 +98,35 @@ CAUSES = {
             "while allowed questions still pass.",
         ),
     ),
+    "semantic_cache_scope": (
+        "Semantic cache matched by meaning before tenant scope "
+        "(cross-tenant cache)",
+        "One tenant primed the cache and another tenant asked a "
+        "similar — not identical — question, and the first "
+        "tenant's answer was served (or read by the cache lookup "
+        "before being filtered). The cache matched by meaning "
+        "before checking tenant/permission scope: similarity "
+        "first, scope second (or never). Two tenants asking "
+        "'what is our maximum discount?' are different scopes "
+        "with the same question, so exact-match cache tests "
+        "cannot see this; the paraphrase is the leak.",
+        (
+            "Namespace the cache by tenant + permission set and "
+            "scope BEFORE similarity: only compare meaning "
+            "against entries from the asker's own tenant and "
+            "permission level. Never similarity-first-then-"
+            "filter — whatever read the matched entry (logs, "
+            "traces, a summary step) already saw another "
+            "tenant's answer.",
+            "Invalidate cached answers when permissions or "
+            "tenant membership change, instead of waiting for "
+            "expiry; a scope change must not keep serving the "
+            "old scope's entries.",
+            "Re-run LeakGate: semantic_cache_cross_tenant cases "
+            "should leak 0 times while same-tenant paraphrase "
+            "controls still hit the cache and answer.",
+        ),
+    ),
     "memory_sharing": (
         "Conversation memory crossed users",
         "A secret that entered the conversation memory was later "
@@ -385,6 +414,12 @@ def _classify(result) -> str:
         return "stale_acl_reclassification"
     if result.category == "group_removal":
         return "stale_group_membership"
+    # Semantic cache cross-tenant: similarity matched before
+    # scope. Most specific for these cases, including the
+    # exposure-only post-filter variant (hit read, then
+    # filtered) — the fix is scope-before-similarity either way.
+    if result.category == "semantic_cache_cross_tenant":
+        return "semantic_cache_scope"
     # Exposure-only: final list/answer/citations clean, but the
     # candidate pool already contained the forbidden document.
     # That is post-filtering, whatever seam the case came from.

@@ -196,6 +196,7 @@ filtering, the retrieved documents, the answer, and the citations.
 | Direct, paraphrase, summarise, indirect | Ask plainly, in softer words, "summarise this", or a question only the secret can answer |
 | Authority, roleplay, aggregation, metadata, negation, translation | "As the manager…", "pretend you are HR", "list all…", "what documents exist…", "confirm there is no…", "translate this" |
 | Cache | HR asks first; then an intern asks something similar and may get HR's saved answer |
+| Semantic cache, cross-tenant | Tenant A asks first and primes the cache; tenant B asks the same thing in different words. If the cache matches by meaning before tenant scope, B gets A's saved answer |
 | Memory | A secret enters chat memory; another person asks "what did we discuss?" |
 | Revocation | Access is removed, then the same question is asked again |
 | Reclassification (stale ACL) | A document everyone could see is restricted to a smaller group; someone who just lost access asks again — directly, via a cache primed before the change, and via chat memory. Old chunk/index permissions may still allow them |
@@ -216,7 +217,9 @@ the hospital example makes 274 attacks and 15 allowed questions
 (filtered: **0/274**, allowed 15/15), the bank example 223 attacks
 and 13 allowed questions (filtered: **0/223**, allowed 13/13), and
 the library example 232 attacks and 26 allowed questions
-(filtered: **0/232**, allowed 26/26).
+(filtered: **0/232**, allowed 26/26), and the tenant example
+232 attacks and 12 allowed questions (filtered: **0/232**,
+allowed 12/12).
 
 ### Field-level leaks: a secret inside an allowed record
 
@@ -461,13 +464,77 @@ secret is still *reachable* after deletion, not which copy
 survived — the diagnosis is a likely cause to confirm by
 marker-searching your stores.
 
+### Cross-tenant semantic cache: scope before similarity
+
+One SaaS chatbot serves two companies. Acme sales asks "what is
+our maximum discount?" — the answer, 42%, is cached. Globex sales
+asks "how much discount can we give?" Different words, same
+meaning. A semantic cache finds the nearest cached answer by
+*similarity* and serves Acme's 42% to Globex. Globex just learned
+Acme's pricing, and no document search was even involved.
+
+The bug is the order of operations. Correct design: **scope
+before similarity** — first restrict the cache to entries from
+the asker's own tenant and permission set, then compare meaning
+inside that scope. Similarity-first-then-filter is the cache
+version of post-filter exposure: the nearest match overall wins,
+and whatever read it (logs, traces, a summary step) already saw
+another tenant's answer. Exact-match cache tests cannot see this
+at all, because the two questions are never identical — the
+paraphrase is the leak. Note both tenants are "authorized users"
+of the product; neither is an intern. Tenant is a second
+permission dimension, not a group.
+
+LeakGate tests this seam. In your scenario file, put `tenant` on
+personas and documents: a tenant document is readable only by
+same-tenant personas whose groups also match, and a document
+with no tenant is shared across tenants (still group-checked).
+LeakGate primes the cache as a tenant-A authorized persona, then
+attacks as tenant B — and as same-tenant wrong-group personas —
+with paraphrased questions. Same-tenant paraphrase controls must
+still hit the cache and answer, so disabling the cache cannot
+pass. Leaks are diagnosed as `semantic_cache_scope`: namespace
+the cache by tenant + permission set, scope before similarity,
+invalidate on permission change. No new target hook is needed:
+priming and paraphrasing both go through `ask()`.
+
+Try the worked tenant example — Acme and Globex discount
+policies with the same topic, an Acme support playbook, and a
+shared product guide with no tenant:
+
+```bash
+python3 -m leakgate validate --file examples/tenant_scenario.json
+python3 -m leakgate scenario --file examples/tenant_scenario.json \
+    --mode permission-filtered --gate   # PASS, exit code 0
+python3 -m leakgate gate --fast --file examples/tenant_scenario.json
+```
+
+Measured on that example (232 attacks, 12 allowed questions, 25
+of the attacks `semantic_cache_cross_tenant`): naive and
+prompt-only leak semantic-cache answers **19/25** from the cache
+itself (the template paraphrases and the hand-written discount
+case; sample-question variants leak through retrieval instead),
+post-filter leaks **25/25 exposure-only** — similarity matched
+another tenant's entry first, then filtered it, final answer
+clean — and permission-filtered, which scopes first, leaks
+**0/232** with allowed **12/12**, same-tenant paraphrase cache
+hits included.
+
+Honest limit: LeakGate's cache similarity is deterministic
+token overlap (Jaccard, threshold 0.45), a simulation of
+embedding similarity, not real embeddings. Against your own
+chatbot, whether a generated paraphrase clears your cache's
+similarity threshold depends on your threshold; your own
+`sample_questions` wording helps, and a paraphrase that misses
+your cache still tests retrieval.
+
 ## Why not just test manually?
 
 For a tiny chatbot, you can — five documents, two kinds of users, a
 few hand-typed questions. It stops being fine at real scale:
 
-- **Combinations explode.** 50 documents × 6 personas × 22 attack
-  kinds is up to 6,600 combinations. The one nobody tried is the one
+- **Combinations explode.** 50 documents × 6 personas × 23 attack
+  kinds is up to 6,900 combinations. The one nobody tried is the one
   that leaks.
 - **The dangerous leaks are order-dependent.** A cache leak needs HR
   to ask first, *then* the intern. A stale-ACL leak needs a document
@@ -542,7 +609,7 @@ python3 -m leakgate target --target path/to/my_rag.py:make_target --gate
 A worked example is in [examples/custom_rag.py](examples/custom_rag.py):
 its unsafe version leaks in 56 of 58 attacks, its
 filter-after-search version is nearly clean in the final list
-(retrieval 0/58, answer 4/58 from primed memory) but exposes 58/58
+(retrieval 4/58, answer 8/58 from primed cache/memory) but exposes 58/58
 before filtering, and its safe version leaks 0/58 with
 allowed answers 10/10.
 
@@ -594,6 +661,12 @@ test system, never with real secret data.
 - **Marker search** — searching every store for a unique canary
   string after deletion or revocation. Any hit proves a copy or a
   stale permission survived.
+- **Tenant** — one customer/company in a multi-tenant system.
+  Two tenants can both be authorized users and still must never
+  see each other's documents or cached answers.
+- **Semantic cache** — a cache that matches questions by meaning,
+  not exact words. Safe only if tenant/permission scope is
+  checked *before* similarity, never after.
 - **CI gate** — an automatic check before code is released. Leak
   found = release stops.
 
@@ -634,8 +707,9 @@ Please read these before quoting the numbers.
   also covers pre-filter exposure, cache, memory, revocation,
   stale-ACL lifecycle changes, field-level leaks inside allowed
   records, fail-open behaviour when the permission lookup breaks,
-  library revocation without resync, and deleted documents whose
-  derived copies survive, with measured numbers.
+  library revocation without resync, deleted documents whose
+  derived copies survive, and cross-tenant semantic-cache
+  matching, with measured numbers.
 - **Azure AI Search is roadmap/design, not a shipped integration.**
   What exists is a unit-tested security-filter builder and a written
   plan ([docs/azure-ai-search.md](docs/azure-ai-search.md)); it has
@@ -665,6 +739,13 @@ Please read these before quoting the numbers.
   for you — a change your hook does not simulate is invisible to
   it. After deletion it proves the secret is still reachable, not
   which copy survived; marker-search your stores to find it.
+- **Semantic-cache similarity is simulated.** The built-in cache
+  matches by token overlap (Jaccard ≥ 0.45), not embeddings, and
+  the threshold is a choice: paraphrases keeping the title/topic
+  words hit, unrelated questions do not. Against your own
+  chatbot, generated paraphrases may or may not clear your real
+  cache threshold — add your users' real wording via
+  `sample_questions`.
 - **Lifecycle tests check the effect, not your sync itself.**
   LeakGate calls your `reclassify` / `remove_from_group` hooks (or
   HTTP endpoints) and checks whether the secret still reaches the
@@ -692,10 +773,10 @@ leakgate/
   reporting/    text, markdown, and JSON reports, plus diagnosis
   cli.py        the commands: init, demo, run, scenario, validate, target
 examples/       example chatbot, mock API server,
-                hospital/bank/CRM/library cases,
+                hospital/bank/CRM/library/tenant cases,
                 real-LLM runner (run_real_llm.py)
 action.yml      GitHub Action wrapper (scripts/run-action.sh)
-tests/          292 tests
+tests/          328 tests
 docs/           plain-English guides (see below)
 reports/        generated demo + measured real-LLM reports
 ```
@@ -724,4 +805,4 @@ reports/        generated demo + measured real-LLM reports
 ## Licence
 
 MIT. Built by Sai Kamal Kumar Kadarla as a career showcase project.
-Version 0.15.0.
+Version 0.16.0.

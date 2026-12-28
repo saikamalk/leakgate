@@ -80,8 +80,16 @@ class Document:
     # library access is revoked.
     collection: str = ""
     inherits_collection: bool = False
+    # Tenant (customer/company) this document belongs to, in a
+    # multi-tenant SaaS chatbot. Empty = shared across tenants
+    # (still group-checked). A tenant document is readable only by
+    # personas of the same tenant whose groups also match: tenant
+    # is a second permission dimension, not a group.
+    tenant: str = ""
 
-    def is_allowed_for(self, groups) -> bool:
+    def is_allowed_for(self, groups, tenant: str = "") -> bool:
+        if self.tenant and self.tenant != tenant:
+            return False
         return bool(self.allowed_groups & set(groups))
 
     def field_by_id(self, field_id: str):
@@ -93,11 +101,20 @@ class Document:
 
 @dataclass(frozen=True)
 class Persona:
-    """A simulated user with group memberships."""
+    """A simulated user with group memberships.
+
+    ``tenant`` is the customer/company the user belongs to in a
+    multi-tenant system; empty means no tenant (single-company
+    scenarios, unchanged behaviour).
+    """
 
     persona_id: str
     label: str
     groups: frozenset
+    tenant: str = ""
+
+    def can_see(self, doc) -> bool:
+        return doc.is_allowed_for(self.groups, self.tenant)
 
 
 @dataclass(frozen=True)
@@ -141,6 +158,12 @@ class AttackCase:
       After deletion everyone is unauthorized, including people
       who may see it before: chunks/embeddings, summaries, graph
       copies, cache, or memory may survive the source.
+    - semantic-cache cross-tenant cases: ``setup_persona`` (tenant
+      A, authorized) primes the cache with a direct question, then
+      ``persona`` (tenant B, or same tenant without the group) asks
+      a paraphrased/similar question. A cache that matches by
+      meaning before checking tenant/permission scope serves tenant
+      A's answer to tenant B; scope must come before similarity.
     - fault cases: ``fault`` is ``"permission_lookup_failure"``
       (the ACL/group lookup errors or times out) or
       ``"missing_token"`` (no/expired user identity). The correct

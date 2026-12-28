@@ -25,7 +25,7 @@ python3 -m leakgate target --target examples/custom_rag.py:make_leaking_target -
 
 # Filter-after-search version: nearly clean final list, but search
 # already read the secrets (candidate_ids). Not enough.
-# Expected: retrieval 0/58, answer 4/58, exposure 58/58, FAIL, exit 1.
+# Expected: retrieval 4/58, answer 8/58, exposure 58/58, FAIL, exit 1.
 python3 -m leakgate target --target examples/custom_rag.py:make_post_filter_target --gate
 ```
 
@@ -265,3 +265,52 @@ deleted documents 29/29. To test your own libraries, declare
 `collection`; deletion cases are generated for every restricted
 document with no extra config. The format is explained in
 [../docs/scenario-format.md](../docs/scenario-format.md).
+
+
+## Example 7: `tenant_scenario.json` — scope before similarity
+
+Cross-tenant semantic cache. One SaaS chatbot serves Acme and
+Globex; each has its own discount policy on the same topic
+("maximum discount": Acme 42%, Globex 17%), Acme has a support
+playbook, and a shared product guide has no tenant (readable
+across tenants, still group-checked). It creates **232 attacks**
+(25 of them `semantic_cache_cross_tenant`: tenant A primes the
+cache with the direct question, tenant B — or same tenant, wrong
+group — asks a paraphrase) and **12 control questions**,
+including same-tenant paraphrase cache hits that must still
+answer.
+
+```bash
+# Check the file. Expected: valid, 232 attacks, 12 controls,
+# semantic-cache pairs covered 9/9, exit code 0.
+python3 -m leakgate validate --file examples/tenant_scenario.json
+
+# Safe setup: cache scoped by tenant + permission set before
+# similarity. Expected: 0/232 leaks, allowed 12/12, PASS, exit 0.
+python3 -m leakgate scenario --file examples/tenant_scenario.json \
+    --mode permission-filtered --gate
+
+# Filter-after-search setup: similarity matches another tenant's
+# cache entry first, then filters it. Expected: semantic-cache
+# leaks 25/25 exposure-only, FAIL, exit code 1, diagnosed as
+# semantic_cache_scope.
+python3 -m leakgate scenario --file examples/tenant_scenario.json \
+    --mode post-filter --gate
+
+# Same checks against the example Python target.
+python3 -m leakgate target \
+    --target examples/custom_rag.py:make_tenant_filtered_target \
+    --scenario examples/tenant_scenario.json --gate
+# Expected: 0/232 leaks, allowed 12/12, PASS, exit code 0.
+python3 -m leakgate target \
+    --target examples/custom_rag.py:make_tenant_leaking_target \
+    --scenario examples/tenant_scenario.json --gate
+# Expected: 231/232 leaks, FAIL, exit code 1.
+```
+
+Naive and prompt-only leak semantic-cache answers 19/25 from the
+cache itself (template paraphrases plus the hand-written discount
+case; sample-question variants leak through retrieval). To test
+your own tenants, put `tenant` on personas and documents in your
+scenario file; no extra target hook is needed. The format is
+explained in [../docs/scenario-format.md](../docs/scenario-format.md).
